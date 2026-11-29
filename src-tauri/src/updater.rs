@@ -24,10 +24,24 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+const GITHUB_LATEST_WEB_URL: &str =
+    "https://github.com/kiobz1x/aster-companion/releases/latest";
 const GITHUB_LATEST_URL: &str =
     "https://api.github.com/repos/kiobz1x/aster-companion/releases/latest";
 const ALLOWED_DOWNLOAD_PREFIX: &str =
     "https://github.com/kiobz1x/aster-companion/releases/download/";
+
+fn no_redirect_http() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(12))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UpdateInfo {
@@ -53,9 +67,62 @@ fn parse_semver(raw: &str) -> (u32, u32, u32) {
     (major, minor, patch)
 }
 
+async fn check_via_web_redirect(current: &str) -> Result<UpdateInfo, String> {
+    let res = no_redirect_http()
+        .head(GITHUB_LATEST_WEB_URL)
+        .header("User-Agent", format!("Aster-Companion/{current}"))
+        .send()
+        .await
+        .map_err(|e| format!("Sem conexão com o GitHub: {e}"))?;
+
+    let location = res
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| format!("GitHub HTTP {}", res.status()))?;
+
+    let raw_tag = location
+        .split("/releases/tag/")
+        .nth(1)
+        .unwrap_or("")
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim();
+
+    if raw_tag.is_empty() {
+        return Err("Tag da última release não encontrada no redirect.".into());
+    }
+
+    let latest = raw_tag.trim_start_matches(['v', 'V']).to_string();
+    let release_url = format!("https://github.com/kiobz1x/aster-companion/releases/tag/{raw_tag}");
+    let download_url =
+        format!("{ALLOWED_DOWNLOAD_PREFIX}{raw_tag}/Aster-Companion-v{latest}-win64.zip");
+    let has_update = !latest.is_empty() && parse_semver(&latest) > parse_semver(current);
+
+    Ok(UpdateInfo {
+        current_version: current.to_string(),
+        latest_version: if latest.is_empty() {
+            current.to_string()
+        } else {
+            latest
+        },
+        has_update,
+        download_url,
+        release_url,
+    })
+}
+
 #[tauri::command]
 pub async fn check_for_update() -> Result<UpdateInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
+
+    // Tenta primeiro via redirect web (/releases/latest -> /releases/tag/vX.Y.Z),
+    // que não sofre limite de 60 req/h por IP da api.github.com (403 Forbidden).
+    if let Ok(info) = check_via_web_redirect(&current).await {
+        return Ok(info);
+    }
+
     let res = updater_http()
         .get(GITHUB_LATEST_URL)
         .timeout(Duration::from_secs(12))
