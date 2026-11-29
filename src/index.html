@@ -74,10 +74,9 @@
 
     #speech-bubble {
       background: var(--bubble-bg);
-      backdrop-filter: blur(12px);
-      border: 1px solid rgba(var(--accent-rgb), 0.45);
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65), inset 0 0 12px rgba(var(--accent-rgb), 0.08);
-      border-radius: 14px 14px 4px 14px;
+      border: 1px solid rgba(var(--accent-rgb), 0.38);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
+      border-radius: 12px 12px 4px 12px;
       padding: 10px 13px;
       width: 100%;
       max-height: 145px;
@@ -87,10 +86,120 @@
       line-height: 1.42;
       color: #f4f4f5;
       z-index: 5;
-      transition: border-color 0.25s ease, background 0.25s ease, opacity 0.28s ease, transform 0.28s ease;
+      transition: border-color 0.2s ease, background 0.2s ease, opacity 0.24s ease, transform 0.24s ease;
     }
     #speech-bubble::-webkit-scrollbar { width: 4px; }
     #speech-bubble::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.42); border-radius: 4px; }
+    #bubble-tools {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px solid rgba(var(--accent-soft-rgb), 0.14);
+      font-size: 10.5px;
+      color: #a1a1aa;
+    }
+    #speech-bubble:hover #bubble-tools,
+    #bubble-tools.force-show { display: flex; }
+    .bubble-nav { display: inline-flex; align-items: center; gap: 4px; }
+    .bubble-mini-btn {
+      background: rgba(var(--accent-rgb), 0.14);
+      color: var(--accent-soft);
+      border: 1px solid rgba(var(--accent-soft-rgb), 0.22);
+      border-radius: 5px;
+      padding: 1px 6px;
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .bubble-mini-btn:hover:not(:disabled) { background: rgba(var(--accent-rgb), 0.28); color: #fff; }
+    .bubble-mini-btn:disabled { opacity: 0.4; cursor: default; }
+
+    /* Menu de clique direito na Aster */
+    #ctx-menu {
+      position: fixed;
+      z-index: 40;
+      min-width: 176px;
+      max-width: 220px;
+      background: rgba(14, 11, 22, 0.96);
+      border: 1px solid rgba(var(--accent-soft-rgb), 0.32);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+      border-radius: 10px;
+      padding: 5px;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+    #ctx-menu.open { display: flex; }
+    .ctx-item {
+      width: 100%;
+      background: transparent;
+      border: none;
+      border-radius: 6px;
+      color: #e4e4e7;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 6px 8px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ctx-item:hover { background: rgba(var(--accent-rgb), 0.22); color: #fff; }
+    .ctx-sep {
+      height: 1px;
+      background: rgba(var(--accent-soft-rgb), 0.14);
+      margin: 3px 4px;
+    }
+    .ctx-label {
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #71717a;
+      padding: 3px 8px 1px;
+    }
+    .ctx-skins {
+      max-height: 128px;
+      overflow-y: auto;
+      display: none;
+      flex-direction: column;
+      gap: 1px;
+      margin-top: 2px;
+      padding-left: 6px;
+      border-left: 1px solid rgba(var(--accent-soft-rgb), 0.22);
+    }
+    .ctx-skins.open { display: flex; }
+    .ctx-badge {
+      font-size: 10px;
+      color: var(--accent-soft);
+      font-weight: 600;
+    }
+
+    /* Modo tela cheia e efeitos sutis por estado */
+    body.fs-hidden #aster-wrapper,
+    body.fs-hidden #speech-bubble,
+    body.fs-hidden #input-box,
+    body.fs-hidden #drag-header {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transition: opacity 0.25s ease;
+    }
+    #aster-wrapper.angry-shake {
+      animation: angryShake 0.36s ease-in-out;
+    }
+    @keyframes angryShake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-5px) rotate(-1.5deg); }
+      40% { transform: translateX(5px) rotate(1.5deg); }
+      60% { transform: translateX(-4px) rotate(-1deg); }
+      80% { transform: translateX(4px) rotate(1deg); }
+    }
 
     #aster-wrapper {
       position: relative;
@@ -108,6 +217,27 @@
     }
     #aster-wrapper.music-groove {
       animation: musicGroove 1.15s ease-in-out infinite;
+    }
+    #aster-wrapper.shimeji-hop {
+      animation: shimejiHop 0.44s cubic-bezier(0.32, 0.72, 0.35, 1) infinite;
+    }
+    #aster-wrapper.starlight-out {
+      animation: starlightOut 0.24s ease-in forwards;
+    }
+    #aster-wrapper.starlight-in {
+      animation: starlightIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .fx-spark {
+      position: absolute;
+      pointer-events: none;
+      user-select: none;
+      z-index: 12;
+      animation: fxSparkBurst 0.55s ease-out forwards;
+    }
+    @keyframes fxSparkBurst {
+      0%   { opacity: 0; transform: translate(0, 0) scale(0.5) rotate(0deg); }
+      25%  { opacity: 0.95; }
+      100% { opacity: 0; transform: translate(var(--dx, 0px), var(--dy, -24px)) scale(1.15) rotate(75deg); }
     }
     #aster-wrapper:active { cursor: grabbing; }
     #aster-wrapper.sleeping {
@@ -145,17 +275,15 @@
       align-items: center;
       gap: 4px;
       background: var(--pill-bg);
-      backdrop-filter: blur(16px);
-      border: 1px solid rgba(var(--accent-soft-rgb), 0.34);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(var(--accent-soft-rgb), 0.28);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
       border-radius: 999px;
       padding: 4px 5px;
       margin-top: 4px;
-      transition: opacity 0.28s ease, transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+      transition: opacity 0.24s ease, transform 0.28s ease, border-color 0.2s ease, background 0.2s ease;
     }
     #input-box:focus-within {
-      border-color: rgba(var(--accent-soft-rgb), 0.85);
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65), 0 0 18px rgba(var(--accent-rgb), 0.35);
+      border-color: rgba(var(--accent-soft-rgb), 0.72);
     }
 
     .ui-hidden {
@@ -302,6 +430,25 @@
       75%      { transform: translateY(-5px) rotate(0deg) scaleY(1.022); }
     }
 
+    @keyframes shimejiHop {
+      0%, 100% { transform: translateY(0) scaleX(1.04) scaleY(0.95); }
+      20%      { transform: translateY(-6px) scaleX(0.96) scaleY(1.04); }
+      50%      { transform: translateY(-22px) scaleX(0.98) scaleY(1.03); }
+      82%      { transform: translateY(-4px) scaleX(1.02) scaleY(0.98); }
+    }
+
+    @keyframes starlightOut {
+      0%   { opacity: 1; transform: scale(1) translateY(0); filter: brightness(1); }
+      55%  { opacity: 0.7; transform: scale(1.04) translateY(-6px); filter: brightness(1.45); }
+      100% { opacity: 0; transform: scale(0.86) translateY(-16px); filter: brightness(1.8); }
+    }
+
+    @keyframes starlightIn {
+      0%   { opacity: 0; transform: scale(0.86) translateY(-14px); filter: brightness(1.7); }
+      65%  { opacity: 0.95; transform: scale(1.03) translateY(2px); filter: brightness(1.15); }
+      100% { opacity: 1; transform: scale(1) translateY(0); filter: brightness(1); }
+    }
+
     @keyframes squashJump {
       0%   { transform: scaleY(1) scaleX(1) translateY(0); }
       30%  { transform: scaleY(0.93) scaleX(1.05) translateY(4px); }
@@ -333,7 +480,17 @@
 
   <div id="speech-bubble">
     <div id="speech-text">Tô na área. Clica em mim ou aperta Alt+A pra conversar.</div>
+    <div id="bubble-tools">
+      <div class="bubble-nav">
+        <button id="hist-prev" class="bubble-mini-btn" type="button" title="Mensagem anterior">&lt;</button>
+        <span id="hist-pos">1/1</span>
+        <button id="hist-next" class="bubble-mini-btn" type="button" title="Próxima mensagem">&gt;</button>
+      </div>
+      <button id="bubble-copy-btn" class="bubble-mini-btn" type="button" title="Copiar texto">Copiar</button>
+    </div>
   </div>
+
+  <div id="ctx-menu"></div>
 
   <div id="aster-wrapper" title="Clique para abrir/fechar chat • Arraste para mover">
     <img id="aster-sprite" src="sprites/aster_idle.png" alt="Aster" />

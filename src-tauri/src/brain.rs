@@ -116,7 +116,8 @@ fn strip_think_tags(input: &str) -> String {
 
 fn is_gemini_thinking_model(cfg: &AppConfig) -> bool {
     let m = cfg.cloud_model.to_lowercase();
-    m.contains("gemini-2.5-flash") && !m.contains("lite")
+    (m.contains("gemini-2.5-flash") || m.contains("gemini-3.5-flash") || m.contains("gemini-3-flash"))
+        && !m.contains("lite")
 }
 
 async fn chat_cloud_once(
@@ -130,11 +131,12 @@ async fn chat_cloud_once(
         "stream": false,
         "temperature": temperature
     });
-    if is_gemini_thinking_model(cfg) {
+    let sent_reasoning = is_gemini_thinking_model(cfg);
+    if sent_reasoning {
         payload["reasoning_effort"] = json!("none");
     }
 
-    let res = external_http()
+    let mut res = external_http()
         .post(&cfg.cloud_url)
         .header("Authorization", format!("Bearer {}", cfg.cloud_api_key))
         .timeout(Duration::from_secs(45))
@@ -142,6 +144,21 @@ async fn chat_cloud_once(
         .send()
         .await
         .map_err(|e| format!("Erro conectando na API Cloud: {e}"))?;
+
+    // Se algum modelo não aceitar reasoning_effort (HTTP 400), tenta novamente sem o campo
+    if res.status().as_u16() == 400 && sent_reasoning {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.remove("reasoning_effort");
+        }
+        res = external_http()
+            .post(&cfg.cloud_url)
+            .header("Authorization", format!("Bearer {}", cfg.cloud_api_key))
+            .timeout(Duration::from_secs(45))
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| format!("Erro conectando na API Cloud: {e}"))?;
+    }
 
     if !res.status().is_success() {
         let st = res.status();
@@ -194,6 +211,8 @@ async fn chat_cloud_stream(
     let main_win = app.get_webview_window("main");
     let mut full = String::new();
     let mut line_buf = String::new();
+    let mut emit_buf = String::new();
+    let mut last_emit = std::time::Instant::now();
 
     while let Some(chunk) = res
         .chunk()
@@ -215,12 +234,23 @@ async fn chat_cloud_stream(
                 if let Some(piece) = v["choices"][0]["delta"]["content"].as_str() {
                     if !piece.is_empty() {
                         full.push_str(piece);
-                        if let Some(win) = &main_win {
-                            let _ = win.emit("ollama-chunk", piece);
-                        }
+                        emit_buf.push_str(piece);
                     }
                 }
             }
+        }
+        // Batch IPC a cada ~75ms: evita centenas de repaints/seg no WebView2 durante jogos
+        if !emit_buf.is_empty() && last_emit.elapsed() >= Duration::from_millis(75) {
+            if let Some(win) = &main_win {
+                let _ = win.emit("ollama-chunk", emit_buf.as_str());
+            }
+            emit_buf.clear();
+            last_emit = std::time::Instant::now();
+        }
+    }
+    if !emit_buf.is_empty() {
+        if let Some(win) = &main_win {
+            let _ = win.emit("ollama-chunk", emit_buf.as_str());
         }
     }
 
@@ -235,14 +265,15 @@ pub async fn chat_ollama(
 ) -> Result<String, String> {
     let cfg = AppConfig::load();
     let temp = temperature.unwrap_or(0.7);
+    let mut cloud_err: Option<String> = None;
     if cfg.ai_provider.eq_ignore_ascii_case("cloud")
         && !cfg.cloud_api_key.is_empty()
         && !cfg.cloud_url.is_empty()
     {
-        if let Ok(reply) = chat_cloud_once(&cfg, &messages, temp).await {
-            if !reply.is_empty() {
-                return Ok(reply);
-            }
+        match chat_cloud_once(&cfg, &messages, temp).await {
+            Ok(reply) if !reply.is_empty() => return Ok(reply),
+            Ok(_) => cloud_err = Some("API na Nuvem retornou resposta vazia.".into()),
+            Err(e) => cloud_err = Some(e),
         }
     }
 
@@ -266,6 +297,9 @@ pub async fn chat_ollama(
         .send()
         .await
         .map_err(|e| {
+            if let Some(err) = cloud_err {
+                return err;
+            }
             if e.is_connect() {
                 format!("Ollama desligado ou inacessível em {}.", cfg.ollama_url)
             } else if e.is_timeout() {
@@ -853,7 +887,6 @@ pub async fn list_cloud_models() -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn check_services_health() -> ServiceHealth {
     let cfg = AppConfig::load();
-    let client = local_http();
 
     let ollama_base = cfg
         .ollama_url
@@ -866,21 +899,36 @@ pub async fn check_services_health() -> ServiceHealth {
         .next()
         .unwrap_or("http://127.0.0.1:8642");
 
-    let o_res = client
-        .get(format!("{ollama_base}/api/tags"))
-        .timeout(Duration::from_secs(2))
-        .send()
-        .await;
-    let h_res = client
-        .get(format!("{hermes_base}/health"))
-        .timeout(Duration::from_secs(2))
-        .send()
-        .await;
+    let ollama_url = format!("{ollama_base}/api/tags");
+    let hermes_url = format!("{hermes_base}/health");
+    let o_task = tauri::async_runtime::spawn(async move {
+        local_http()
+            .get(ollama_url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+    });
+    let h_task = tauri::async_runtime::spawn(async move {
+        local_http()
+            .get(hermes_url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+    });
+    let ollama_ok = o_task.await.unwrap_or(false);
+    let hermes_ok = h_task.await.unwrap_or(false);
+
+    let tts_ready = cfg.tts_enabled == "1"
+        && (!cfg.tts_provider.eq_ignore_ascii_case("fish") || !cfg.fish_api_key.is_empty());
 
     ServiceHealth {
-        ollama_ok: o_res.map(|r| r.status().is_success()).unwrap_or(false),
-        hermes_ok: h_res.map(|r| r.status().is_success()).unwrap_or(false),
-        fish_configured: cfg.tts_enabled == "1" && !cfg.fish_api_key.is_empty(),
+        ollama_ok,
+        hermes_ok,
+        fish_configured: tts_ready,
         cloud_configured: !cfg.cloud_api_key.is_empty() && !cfg.cloud_url.is_empty(),
         ai_provider: cfg.ai_provider,
     }

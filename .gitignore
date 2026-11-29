@@ -3,9 +3,9 @@
 memory.json
 docs/
 
-# Skins privadas/locais (não subir para o Git)
-skins/akali/
-skins/snorlax/
+# Skins locais/instaladas pelo usuário
+skins/*
+!skins/natalina/
 
 # Binários compilados e pacotes de release (suba na aba Releases do GitHub)
 Aster.exe

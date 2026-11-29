@@ -48,12 +48,18 @@ fn docs_dir_path() -> Result<PathBuf, String> {
 }
 
 fn is_supported_doc(path: &Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|ext| ALLOWED_EXTS.contains(&ext.to_lowercase().as_str()))
-            .unwrap_or(false)
+    if !path.is_file() {
+        return false;
+    }
+    if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+        if fname.eq_ignore_ascii_case("LEIA-ME.txt") || fname.eq_ignore_ascii_case("README.txt") {
+            return false;
+        }
+    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|ext| ALLOWED_EXTS.contains(&ext.to_lowercase().as_str()))
+        .unwrap_or(false)
 }
 
 fn normalize_text(s: &str) -> String {
@@ -150,10 +156,10 @@ pub fn docs_list() -> Result<Vec<DocInfo>, String> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
-        let size_kb = entry.metadata().map(|m| (m.len() + 1023) / 1024).unwrap_or(0);
+        let size_kb = entry.metadata().map(|m| m.len().div_ceil(1024)).unwrap_or(0);
         list.push(DocInfo { name, size_kb });
     }
-    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    list.sort_by_key(|a| a.name.to_lowercase());
     Ok(list)
 }
 
@@ -177,7 +183,13 @@ pub fn docs_open_folder() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn docs_search(query: String, max_chars: Option<usize>) -> Result<String, String> {
+pub async fn docs_search(query: String, max_chars: Option<usize>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || docs_search_sync(query, max_chars))
+        .await
+        .map_err(|e| format!("Erro interno buscando docs: {e}"))?
+}
+
+fn docs_search_sync(query: String, max_chars: Option<usize>) -> Result<String, String> {
     let keywords = extract_keywords(&query);
     if keywords.is_empty() {
         return Ok(String::new());
@@ -226,7 +238,7 @@ pub fn docs_search(query: String, max_chars: Option<usize>) -> Result<String, St
         return Ok(String::new());
     }
 
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
     let budget = max_chars.unwrap_or(1200);
     let mut result = String::new();
 

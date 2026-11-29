@@ -2,8 +2,21 @@ use serde::Serialize;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::AppHandle;
+
+fn updater_http() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(180))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -43,14 +56,9 @@ fn parse_semver(raw: &str) -> (u32, u32, u32) {
 #[tauri::command]
 pub async fn check_for_update() -> Result<UpdateInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(6))
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|e| format!("Erro HTTP: {e}"))?;
-
-    let res = client
+    let res = updater_http()
         .get(GITHUB_LATEST_URL)
+        .timeout(Duration::from_secs(12))
         .header("User-Agent", format!("Aster-Companion/{current}"))
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -128,13 +136,7 @@ pub async fn install_update(app: AppHandle, download_url: String) -> Result<Stri
         let stage_dir = tmp.join("aster_update_stage");
         let script_path = tmp.join("aster_apply_update.cmd");
 
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(180))
-            .build()
-            .map_err(|e| format!("Erro HTTP: {e}"))?;
-
-        let res = client
+        let res = updater_http()
             .get(&download_url)
             .header("User-Agent", "Aster-Companion-Updater")
             .send()
@@ -152,38 +154,45 @@ pub async fn install_update(app: AppHandle, download_url: String) -> Result<Stri
         if bytes.len() < 100_000 {
             return Err("Arquivo baixado parece incompleto.".into());
         }
-        fs::write(&zip_path, &bytes).map_err(|e| format!("Erro salvando zip temporário: {e}"))?;
+        let zip_for_extract = zip_path.clone();
+        let stage_for_extract = stage_dir.clone();
+        let src_dir = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+            fs::write(&zip_for_extract, &bytes)
+                .map_err(|e| format!("Erro salvando zip temporário: {e}"))?;
 
-        if stage_dir.exists() {
-            let _ = fs::remove_dir_all(&stage_dir);
-        }
-
-        let ps_extract = format!(
-            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-            zip_path.display().to_string().replace('\'', "''"),
-            stage_dir.display().to_string().replace('\'', "''"),
-        );
-        let mut ex_cmd = Command::new("powershell");
-        ex_cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_extract]);
-        ex_cmd.creation_flags(CREATE_NO_WINDOW);
-        let ex_status = ex_cmd
-            .status()
-            .map_err(|e| format!("Erro ao extrair atualização: {e}"))?;
-        if !ex_status.success() {
-            return Err("Falha ao extrair o pacote .zip da atualização.".into());
-        }
-
-        // Suporta tanto zip com pasta raiz (Aster-Companion\Aster.exe) quanto direto na raiz (Aster.exe)
-        let src_dir = if stage_dir.join("Aster.exe").is_file() {
-            stage_dir.clone()
-        } else {
-            let nested = stage_dir.join("Aster-Companion");
-            if nested.join("Aster.exe").is_file() {
-                nested
-            } else {
-                return Err("Pacote de atualização não contém Aster.exe.".into());
+            if stage_for_extract.exists() {
+                let _ = fs::remove_dir_all(&stage_for_extract);
             }
-        };
+
+            let ps_extract = format!(
+                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                zip_for_extract.display().to_string().replace('\'', "''"),
+                stage_for_extract.display().to_string().replace('\'', "''"),
+            );
+            let mut ex_cmd = Command::new("powershell");
+            ex_cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_extract]);
+            ex_cmd.creation_flags(CREATE_NO_WINDOW);
+            let ex_status = ex_cmd
+                .status()
+                .map_err(|e| format!("Erro ao extrair atualização: {e}"))?;
+            if !ex_status.success() {
+                return Err("Falha ao extrair o pacote .zip da atualização.".into());
+            }
+
+            // Suporta tanto zip com pasta raiz (Aster-Companion\Aster.exe) quanto direto na raiz (Aster.exe)
+            if stage_for_extract.join("Aster.exe").is_file() {
+                Ok(stage_for_extract)
+            } else {
+                let nested = stage_for_extract.join("Aster-Companion");
+                if nested.join("Aster.exe").is_file() {
+                    Ok(nested)
+                } else {
+                    Err("Pacote de atualização não contém Aster.exe.".into())
+                }
+            }
+        })
+        .await
+        .map_err(|e| format!("Erro na thread de extração: {e}"))??;
 
         let pid = std::process::id();
         let exe_name = current_exe

@@ -33,9 +33,11 @@ Copy-Item (Join-Path $root "skins\natalina\*.png") (Join-Path $bundleDir "skins\
 Coloque aqui arquivos .txt, .md, .json, .csv ou .log com anotacoes ou informacoes que voce quer que a Aster consulte automaticamente quando voce perguntar sobre o assunto.
 "@ | Set-Content -Path (Join-Path $bundleDir "docs\LEIA-ME.txt") -Encoding UTF8
 
+# Remove pacotes .zip antigos da raiz para nao acumular versoes velhas
+Get-ChildItem -Path $root -Filter "Aster-Companion-v*-win64.zip" -ErrorAction SilentlyContinue | Remove-Item -Force
+
 $zipName = "Aster-Companion-v$Version-win64.zip"
 $zipPath = Join-Path $root $zipName
-if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 
 Compress-Archive -Path $bundleDir -DestinationPath $zipPath -CompressionLevel Optimal
 Remove-Item $stageRoot -Recurse -Force

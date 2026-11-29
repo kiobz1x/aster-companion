@@ -2,6 +2,35 @@
 
 Todas as mudanças relevantes do projeto são documentadas neste arquivo.
 
+## [1.4.0] - 2026-11-29
+
+### Novos Recursos
+- **Galeria Online de Skins & gerenciamento `.zip`:** nova aba **Galeria Online** em *Configurações → Visual → Skins* com instalação em 1 clique sob demanda, além de importar, exportar e excluir skins direto pelo painel.
+- **Voz Neural Grátis PT-BR nativa:** voz natural em português sem conta nem API key (WebView2 Edge Neural), mantendo o **Fish Audio** como opção separada.
+- **Seletor de Personalidade:** 5 presets (*Aster Original*, *Calma*, *Zueira*, *Estrategista* e *Gentil*) + campo de instrução extra personalizada.
+- **Tema "Zero Imperial" + Cores Customizadas livres:** novo preset escuro/dourado/violeta e dois seletores de cor (*Destaque* e *Fundo*) para criar seu próprio tema.
+- **Clima ao vivo grátis (Open-Meteo):** comando `/clima [cidade]` ou perguntas naturais (*"como tá o tempo?"*, *"vai chover?"*), com suporte a salvar sua cidade padrão em *Memória → Perfil & Fatos*.
+- **Lista de Tarefas rápida (To-Do):** comandos `/tarefa`, `/tarefas`, concluir e remover pelo chat/voz + nova sub-aba **Tarefas (To-Do)** com checkboxes em *Configurações → Memória*.
+- **Modo Foco & Desligamento Agendado:** comandos `/foco` e `/desligar [tempo]` / `/cancelar-desligar` com card dedicado em *Timers & Energia*.
+- **Menu de clique direito & Mini-histórico no balão:** acesso rápido direto na Aster para trocar skins, controlar comportamento e abrir Configurações, além de setas `< 1/12 >` e botão **Copiar** no balão de fala.
+- **Botão "Trazer pra tela principal" na bandeja do Windows:** resgata a Aster para o monitor principal caso você desconecte um segundo monitor.
+- **Animações e efeitos visuais:** **Teleporte Estelar** ao subir/descer de janelas, pulo estilo Shimeji automático para skins sem frames de caminhada e efeitos sutis por estado (`zZz`, `♪ ♫` e tremor irritado).
+- **Reação a `Ace` no League of Legends:** detectado em tempo real durante a partida.
+
+### Melhorias
+- **Configurações reorganizadas e padronizadas:** alinhamento uniforme em todas as 5 guias, *Guia rápido* de onboarding na primeira abertura, seletor único de modelo de IA, `Testar Voz` alinhado ao motor de voz e guia *Memória* dividida em *Perfil & Fatos* e *Tarefas (To-Do)*.
+- **Falas espontâneas mais variadas:** 30 tópicos de curiosidades, histórico em memória para evitar repetições e falas ociosas curadas.
+- **Física e comportamento refinados:** gravidade suave ao soltar do arrasto, acompanhamento X/Y + detecção de sobreposição ao sentar em janelas (Perch) e filtro para ativar modo música apenas em players dedicados.
+- **Processador de skins (`processar_skin.py`):** recorte por Chroma-Key (`green`/`blue`/`magenta`) com despill e fatiador de sprite sheets (`--grid`).
+
+### Correções
+- **Modelos thinking do Gemini (`gemini-3.5-flash` / `gemini-3-flash`):** corrigido travamento em `/comentar` e respostas longas.
+- **Digitação no balão:** corrigido embaralhamento de texto quando duas falas aconteciam em sequência rápida.
+- **Detecção de jogos & LoL:** removidos falsos positivos em abas de navegador/YouTube/Twitch/Discord e adicionado debounce inteligente para multikills consecutivos no LoL.
+- **Memória & Desligamento:** limpar memórias agora preserva sua lista de tarefas; `/desligar 1h` e variações agora são reconhecidos corretamente.
+
+---
+
 ## [1.3.7] - 2026-11-27
 
 ### Melhorias & Correções

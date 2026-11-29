@@ -30,12 +30,18 @@ pub struct AppConfig {
     pub fish_voice_id: String,
     pub fish_model: String,
     pub tts_enabled: String,
+    #[serde(default = "default_tts_provider")]
+    pub tts_provider: String,
     #[serde(default = "default_tts_volume")]
     pub tts_volume: String,
     #[serde(default = "default_skin")]
     pub active_skin: String,
     #[serde(default = "default_ui_theme")]
     pub ui_theme: String,
+    #[serde(default)]
+    pub custom_accent: String,
+    #[serde(default)]
+    pub custom_bg: String,
     #[serde(default = "default_particles_enabled")]
     pub particles_enabled: String,
     #[serde(default = "default_sprite_scale")]
@@ -44,6 +50,22 @@ pub struct AppConfig {
     pub lol_enabled: String,
     #[serde(default)]
     pub user_name: String,
+    #[serde(default)]
+    pub user_city: String,
+    #[serde(default = "default_fullscreen_mode")]
+    pub fullscreen_mode: String,
+    #[serde(default = "default_personality")]
+    pub personality: String,
+    #[serde(default)]
+    pub personality_custom: String,
+}
+
+fn default_fullscreen_mode() -> String {
+    "off".to_string()
+}
+
+fn default_personality() -> String {
+    "original".to_string()
 }
 
 fn default_ai_provider() -> String {
@@ -55,7 +77,7 @@ fn default_cloud_url() -> String {
 }
 
 fn default_cloud_model() -> String {
-    "gemini-2.5-flash".to_string()
+    "gemini-3.5-flash-lite".to_string()
 }
 
 fn default_sprite_scale() -> String {
@@ -72,6 +94,10 @@ fn default_particles_enabled() -> String {
 
 fn default_vision_model() -> String {
     "qwen2.5vl:3b".to_string()
+}
+
+fn default_tts_provider() -> String {
+    "auto".to_string()
 }
 
 fn default_tts_volume() -> String {
@@ -209,7 +235,7 @@ impl AppConfig {
                 "CLOUD_URL",
                 "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
             ),
-            cloud_model: get_var(&vars, "CLOUD_MODEL", "gemini-2.5-flash"),
+            cloud_model: get_var(&vars, "CLOUD_MODEL", "gemini-3.5-flash-lite"),
             cloud_api_key: get_var(&vars, "CLOUD_API_KEY", ""),
             hermes_url: get_var(&vars, "HERMES_URL", "http://127.0.0.1:8642/v1/chat/completions"),
             hermes_model: get_var(&vars, "HERMES_MODEL", "hermes-agent"),
@@ -220,13 +246,20 @@ impl AppConfig {
             fish_voice_id: get_var(&vars, "FISH_VOICE_ID", ""),
             fish_model: get_var(&vars, "FISH_MODEL", "s1"),
             tts_enabled: get_var(&vars, "TTS_ENABLED", "1"),
+            tts_provider: get_var(&vars, "TTS_PROVIDER", "auto"),
             tts_volume: get_var(&vars, "TTS_VOLUME", "70"),
             active_skin: get_var(&vars, "ACTIVE_SKIN", "padrao"),
             ui_theme: get_var(&vars, "UI_THEME", "gothic"),
+            custom_accent: get_var(&vars, "CUSTOM_ACCENT", ""),
+            custom_bg: get_var(&vars, "CUSTOM_BG", ""),
             particles_enabled: get_var(&vars, "PARTICLES_ENABLED", "1"),
             sprite_scale: get_var(&vars, "SPRITE_SCALE", "100"),
             lol_enabled: get_var(&vars, "LOL_ENABLED", "1"),
             user_name: get_var(&vars, "USER_NAME", ""),
+            user_city: get_var(&vars, "USER_CITY", ""),
+            fullscreen_mode: get_var(&vars, "FULLSCREEN_MODE", "off"),
+            personality: get_var(&vars, "PERSONALITY", "original"),
+            personality_custom: get_var(&vars, "PERSONALITY_CUSTOM", ""),
         }
     }
 
@@ -265,6 +298,37 @@ pub fn save_settings(app: tauri::AppHandle, cfg: AppConfig) -> Result<(), String
     } else {
         "ollama"
     };
+    let fullscreen_clean = if clean_env_val(&cfg.fullscreen_mode).eq_ignore_ascii_case("hide") {
+        "hide"
+    } else {
+        "off"
+    };
+    let personality_clean = {
+        let p = clean_env_val(&cfg.personality).to_lowercase();
+        if p.is_empty() { "original".to_string() } else { p }
+    };
+    let personality_custom_clean = clean_env_val(&cfg.personality_custom);
+    let tts_provider_clean = match clean_env_val(&cfg.tts_provider).to_lowercase().as_str() {
+        "edge" | "windows" => "edge",
+        "fish" => "fish",
+        _ => "auto",
+    };
+    let custom_accent_clean = {
+        let c = clean_env_val(&cfg.custom_accent);
+        if c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit()) {
+            c
+        } else {
+            String::new()
+        }
+    };
+    let custom_bg_clean = {
+        let c = clean_env_val(&cfg.custom_bg);
+        if c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit()) {
+            c
+        } else {
+            String::new()
+        }
+    };
     let content = format!(
         "# Configuração local da Aster Companion (NÃO subir para o Git!)\n\
          AI_PROVIDER={}\n\
@@ -283,21 +347,28 @@ pub fn save_settings(app: tauri::AppHandle, cfg: AppConfig) -> Result<(), String
          \n\
          DISCORD_WEBHOOK_URL={}\n\
          \n\
-         # Voz (STT Whisper + TTS Fish Audio)\n\
+         # Voz (STT Whisper + TTS Windows/Fish Audio)\n\
          WHISPER_MODEL={}\n\
          TTS_ENABLED={}\n\
+         TTS_PROVIDER={}\n\
          TTS_VOLUME={}\n\
          FISH_API_KEY={}\n\
          FISH_VOICE_ID={}\n\
          FISH_MODEL={}\n\
          \n\
-         # Aparência, perfil, partículas e jogos\n\
+         # Aparência, perfil, personalidade, partículas e jogos\n\
          USER_NAME={}\n\
+         USER_CITY={}\n\
          ACTIVE_SKIN={}\n\
          UI_THEME={}\n\
+         CUSTOM_ACCENT={}\n\
+         CUSTOM_BG={}\n\
          PARTICLES_ENABLED={}\n\
          SPRITE_SCALE={}\n\
-         LOL_ENABLED={}\n",
+         LOL_ENABLED={}\n\
+         FULLSCREEN_MODE={}\n\
+         PERSONALITY={}\n\
+         PERSONALITY_CUSTOM={}\n",
         provider_clean,
         clean_env_val(&cfg.ollama_url),
         clean_env_val(&cfg.ollama_model),
@@ -311,16 +382,23 @@ pub fn save_settings(app: tauri::AppHandle, cfg: AppConfig) -> Result<(), String
         clean_env_val(&cfg.discord_webhook_url),
         clean_env_val(&cfg.whisper_model),
         clean_env_val(&cfg.tts_enabled),
+        tts_provider_clean,
         vol_clean,
         clean_env_val(&cfg.fish_api_key),
         clean_env_val(&cfg.fish_voice_id),
         clean_env_val(&cfg.fish_model),
         clean_env_val(&cfg.user_name),
+        clean_env_val(&cfg.user_city),
         clean_env_val(&cfg.active_skin),
         theme_clean,
+        custom_accent_clean,
+        custom_bg_clean,
         particles_clean,
         scale_clean,
         lol_clean,
+        fullscreen_clean,
+        personality_clean,
+        personality_custom_clean,
     );
     fs::write(&path, content).map_err(|e| format!("Erro salvando .env: {e}"))?;
     if let Some(lock) = CONFIG_CACHE.get() {
@@ -334,10 +412,16 @@ pub fn save_settings(app: tauri::AppHandle, cfg: AppConfig) -> Result<(), String
             serde_json::json!({
                 "tts_volume": vol_clean,
                 "ui_theme": theme_clean,
+                "custom_accent": custom_accent_clean,
+                "custom_bg": custom_bg_clean,
                 "particles_enabled": particles_clean == "1",
                 "sprite_scale": scale_clean,
                 "lol_enabled": lol_clean == "1",
-                "user_name": clean_env_val(&cfg.user_name)
+                "user_name": clean_env_val(&cfg.user_name),
+                "user_city": clean_env_val(&cfg.user_city),
+                "fullscreen_mode": fullscreen_clean,
+                "personality": personality_clean,
+                "personality_custom": personality_custom_clean
             }),
         );
     }

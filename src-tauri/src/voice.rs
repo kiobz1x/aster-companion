@@ -304,12 +304,27 @@ pub async fn synthesize_fish_speech(
     text: String,
 ) -> Result<Option<AudioPayload>, String> {
     let cfg = AppConfig::load();
-    if cfg.tts_enabled != "1" || cfg.fish_api_key.is_empty() {
+    if cfg.tts_enabled != "1" {
         return Ok(None);
     }
 
     let clean: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if clean.is_empty() {
+        return Ok(None);
+    }
+
+    let use_edge_neural = cfg.tts_provider.eq_ignore_ascii_case("edge")
+        || cfg.tts_provider.eq_ignore_ascii_case("windows")
+        || (!cfg.tts_provider.eq_ignore_ascii_case("fish") && cfg.fish_api_key.is_empty());
+    if use_edge_neural {
+        // Usa voz Neural PT-BR nativa do Microsoft Edge WebView2 (Thalita / Francisca Online Natural)
+        return Ok(Some(AudioPayload {
+            mime: "edge-neural".to_string(),
+            audio_base64: clean,
+        }));
+    }
+
+    if cfg.fish_api_key.is_empty() {
         return Ok(None);
     }
 

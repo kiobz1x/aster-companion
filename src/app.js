@@ -74,16 +74,27 @@ function preloadSprites() {
 }
 
 let currentSkinId = 'padrao';
+let currentSkinHasWalk = true;
 let userName = '';
+let userCity = '';
+let fullscreenMode = 'off';
+let isFullscreenActive = false;
+let currentPersonality = 'original';
+let personalityCustom = '';
 let nowPlaying = { playing: false, title: '', artist: '', app: '' };
 let lastTrackKey = '';
 let lastMusicCommentAt = 0;
 let lolEnabled = true;
 let lolState = { in_game: false, summoner: '', champion: '', kills: 0, deaths: 0, assists: 0 };
 let activeGameName = '';
-let announcedGames = new Set();
+let announcedGames = new Map();
+let lolProbeCounter = 0;
 let lastLolEventId = -1;
 let lastLolCommentAt = 0;
+let pendingMultikill = 0;
+let pendingMultikillTimer = null;
+let lastAnnouncedMultikill = 0;
+let lastMultikillResetAt = 0;
 let activeSkinBlobUrls = [];
 let skinLoadSeq = 0;
 
@@ -129,6 +140,8 @@ async function applySkin(skinId) {
         }
       }
       const hasAny = Object.keys(overrides).length > 0;
+      const hasWalkOverride = [1, 2, 3, 4, 5, 6, 7, 8].some((i) => Boolean(overrides[`walk${i}`]));
+      currentSkinHasWalk = !hasAny || hasWalkOverride;
       if (hasAny) {
         const skinBase = overrides.idle || Object.values(overrides)[0];
         if (!overrides.talk && overrides.talk_calm) nextSprites.talk = overrides.talk_calm;
@@ -185,14 +198,64 @@ function vocative(prefix = ', ') {
   return userName ? `${prefix}${userName}` : '';
 }
 
+// [MODULAR] Presets de personalidade (Aster Original sempre preservada como padrão)
+const PERSONALITIES = {
+  original: {
+    tone: 'direta, humor seco, informal em PT-BR e respostas curtas (1 a 2 frases).',
+    headpat: (voc) => [
+      { mood: 'angry', text: 'Ei, vai bagunçar meu cabelo.' },
+      { mood: 'smug',  text: 'Tô fingindo que não gostei.' },
+      { mood: 'angry', text: 'Mais um carinho e eu muto seu Spotify.' },
+      { mood: 'smug',  text: `Tá carente hoje${voc}?` },
+      { mood: 'music', text: 'Hmph... tá, mais dois segundos.' },
+      { mood: 'smug',  text: 'Não me trata como bicho de estimação... mas continua.' },
+    ],
+  },
+  calma: {
+    tone: 'calma, serena, objetiva, educada em PT-BR e respostas curtas (1 a 2 frases) focadas em ajudar sem distrair.',
+    headpat: (voc) => [
+      { mood: 'idle', text: `Valeu pelo carinho${voc}. Precisando de foco, tô aqui.` },
+      { mood: 'smug', text: 'Pausa rápida merecida.' },
+      { mood: 'idle', text: 'Tudo certo por aí? Respira fundo.' },
+    ],
+  },
+  zueira: {
+    tone: 'bem zueira, sarcástica, provocativa de um jeito divertido, informal em PT-BR e respostas curtas (1 a 2 frases).',
+    headpat: (voc) => [
+      { mood: 'angry', text: 'Tira a mão da minha franja, meu consagrado.' },
+      { mood: 'smug',  text: `Procrastinando fazendo carinho em mim${voc}?` },
+      { mood: 'angry', text: 'Se continuar eu fecho sua aba sem salvar.' },
+      { mood: 'smug',  text: 'Confessa que não vive sem mim.' },
+    ],
+  },
+  estrategista: {
+    tone: 'elegante, analítica, confiante e estratégica em PT-BR, com respostas curtas (1 a 2 frases) e postura imponente.',
+    headpat: (voc) => [
+      { mood: 'smug',  text: `Um gesto ousado${voc}. Vou permitir... por enquanto.` },
+      { mood: 'angry', text: 'Mantenha a compostura. Ainda temos planos a executar.' },
+      { mood: 'smug',  text: 'Apreciação aceita. Qual o próximo movimento?' },
+    ],
+  },
+  gentil: {
+    tone: 'gentil, acolhedora, leve e encorajadora em PT-BR, com respostas curtas (1 a 2 frases).',
+    headpat: (voc) => [
+      { mood: 'smug',  text: `Obrigada pelo carinho${voc}! Como você tá hoje?` },
+      { mood: 'music', text: 'Hihi, gostei! Tô sempre por aqui se precisar.' },
+      { mood: 'smug',  text: 'Você tá mandando bem hoje, continua assim!' },
+    ],
+  },
+};
+
 function buildBaseSystemPrompt() {
   const nameHint = userName
     ? `Chame a pessoa de "${userName}" naturalmente quando fizer sentido.`
     : 'Não invente um nome para a pessoa; trate-a de forma natural em segunda pessoa ("você").';
   const sampleUser = userName || 'Usuário';
+  const preset = PERSONALITIES[currentPersonality] || PERSONALITIES.original;
+  const extraHint = personalityCustom ? ` Instrução extra de estilo: ${personalityCustom}.` : '';
   return `Você é Aster, assistente pessoal de desktop ${ownerOf()} no Windows 11.
 Você TEM controle total do PC ${ownerOf()} através das tags de ação abaixo. Nunca diga que não consegue fazer algo no PC.
-Personalidade: direta, humor seco, informal em PT-BR e respostas curtas (1 a 2 frases). ${nameHint}
+Personalidade: ${preset.tone} ${nameHint}${extraHint}
 
 Toda resposta DEVE começar com [MOOD: idle], [MOOD: smug] ou [MOOD: angry].
 
@@ -265,12 +328,16 @@ let walkMoveTimer = null;
 let walkFrameTimer = null;
 let roamScheduleTimer = null;
 let perchedHwnd = null;
+let perchedRelX = null;
 let perchWatchTimer = null;
 let perchLeaveTimer = null;
 let spontaneousEnabled = true;
 let chatterTimer = null;
 let ttsVolume = 0.7;
 let currentUiTheme = 'gothic';
+let customAccent = '';
+let customBg = '';
+let scheduledShutdownAt = 0;
 let particlesEnabled = true;
 let gamePerfMode = false;
 const ambientLayer = document.getElementById('ambient-particles');
@@ -286,9 +353,11 @@ function setGamePerfMode(active) {
 }
 
 function spawnAmbientParticle() {
-  if (document.hidden || gamePerfMode || !ambientLayer || !particlesEnabled || wrapper.classList.contains('sleeping')) return;
+  if (document.hidden || gamePerfMode || !ambientLayer || !particlesEnabled) return;
   if (ambientLayer.childElementCount >= 7) return;
 
+  const isSleeping = wrapper.classList.contains('sleeping') || currentMood === 'sleepy';
+  const isMusic = currentMood === 'music' && nowPlaying.playing;
   const isNatal = /natal/i.test(currentSkinId || '');
   const isSakura = currentUiTheme === 'sakura';
   const el = document.createElement('span');
@@ -298,7 +367,28 @@ function spawnAmbientParticle() {
   const dx = (Math.random() * 36 - 18).toFixed(0) + 'px';
   const dur = (5.5 + Math.random() * 3.5).toFixed(2) + 's';
 
-  if (isNatal) {
+  if (isSleeping) {
+    el.textContent = Math.random() < 0.55 ? 'z' : 'Z';
+    el.style.left = `${48 + Math.random() * 24}%`;
+    el.style.bottom = '210px';
+    el.style.fontSize = `${10 + Math.random() * 5}px`;
+    el.style.fontWeight = '700';
+    el.style.color = 'var(--accent-soft)';
+    el.style.textShadow = '0 0 6px rgba(var(--accent-rgb), 0.7)';
+    el.style.setProperty('--p-op', '0.6');
+    el.style.setProperty('--p-dx', `${(10 + Math.random() * 18).toFixed(0)}px`);
+    el.style.animation = `ambientRise 3.8s ease-out forwards`;
+  } else if (isMusic) {
+    el.textContent = Math.random() < 0.5 ? '♪' : '♫';
+    el.style.left = `${22 + Math.random() * 56}%`;
+    el.style.bottom = '160px';
+    el.style.fontSize = `${11 + Math.random() * 5}px`;
+    el.style.color = 'var(--accent-bright)';
+    el.style.textShadow = '0 0 8px rgba(var(--accent-rgb), 0.85)';
+    el.style.setProperty('--p-op', '0.68');
+    el.style.setProperty('--p-dx', dx);
+    el.style.animation = `ambientRise 3.4s ease-out forwards`;
+  } else if (isNatal) {
     el.textContent = Math.random() < 0.5 ? '❄' : '•';
     el.style.left = `${leftPct}%`;
     el.style.top = '180px';
@@ -346,8 +436,10 @@ async function refreshTtsVolume() {
     }
     if (cfg?.ui_theme) {
       currentUiTheme = cfg.ui_theme;
-      window.applyAsterTheme?.(cfg.ui_theme);
     }
+    customAccent = (cfg?.custom_accent || '').trim();
+    customBg = (cfg?.custom_bg || '').trim();
+    window.applyAsterTheme?.(currentUiTheme, customAccent, customBg);
     particlesEnabled = cfg?.particles_enabled !== '0';
     if (!particlesEnabled && ambientLayer) ambientLayer.innerHTML = '';
     const scalePct = Number(cfg?.sprite_scale ?? 100);
@@ -356,6 +448,11 @@ async function refreshTtsVolume() {
     }
     lolEnabled = cfg?.lol_enabled !== '0';
     userName = (cfg?.user_name || '').trim();
+    userCity = (cfg?.user_city || '').trim();
+    fullscreenMode = (cfg?.fullscreen_mode || 'off').trim().toLowerCase();
+    currentPersonality = (cfg?.personality || 'original').trim().toLowerCase();
+    personalityCustom = (cfg?.personality_custom || '').trim();
+    applyFullscreenBehavior(isFullscreenActive);
     history[0] = { role: 'system', content: buildSystemPrompt() };
     if (userName && speechText && speechText.innerText === 'Tô na área. Clica em mim ou aperta Alt+A pra conversar.') {
       speechText.innerText = `Tô na área, ${userName}. Clica em mim ou aperta Alt+A pra conversar.`;
@@ -364,11 +461,234 @@ async function refreshTtsVolume() {
 }
 
 // Click-through e auto-hide da UI
-const HIT_ELEMENTS = [dragHeader, speechBubble, sprite, inputBox];
+const ctxMenu = document.getElementById('ctx-menu');
+const bubbleTools = document.getElementById('bubble-tools');
+const histPrevBtn = document.getElementById('hist-prev');
+const histNextBtn = document.getElementById('hist-next');
+const histPosEl = document.getElementById('hist-pos');
+const bubbleCopyBtn = document.getElementById('bubble-copy-btn');
+const HIT_ELEMENTS = [dragHeader, speechBubble, sprite, inputBox, ctxMenu];
+let bubbleHistory = [];
+let bubbleHistoryIdx = -1;
 let bubbleHideTimer = null;
 let chatHideTimer = null;
 let bubbleHovered = false;
 let chatHovered = false;
+
+function updateBubbleHistoryUI() {
+  if (!histPosEl || !histPrevBtn || !histNextBtn) return;
+  const total = bubbleHistory.length;
+  if (total <= 1) {
+    histPosEl.textContent = total ? '1/1' : '0/0';
+    histPrevBtn.disabled = true;
+    histNextBtn.disabled = true;
+    return;
+  }
+  histPosEl.textContent = `${bubbleHistoryIdx + 1}/${total}`;
+  histPrevBtn.disabled = bubbleHistoryIdx <= 0;
+  histNextBtn.disabled = bubbleHistoryIdx >= total - 1;
+}
+
+function recordBubbleMessage(text) {
+  const clean = String(text || '').trim();
+  if (!clean || clean === '...' || /^(?:Pensando|Olhando sua tela|Iniciando microfone|Pode falar direto)/i.test(clean)) return;
+  if (bubbleHistory[bubbleHistory.length - 1] === clean) return;
+  bubbleHistory.push(clean);
+  if (bubbleHistory.length > 12) bubbleHistory.shift();
+  bubbleHistoryIdx = bubbleHistory.length - 1;
+  updateBubbleHistoryUI();
+}
+
+histPrevBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (bubbleHistoryIdx > 0) {
+    bubbleHistoryIdx--;
+    speechText.innerText = bubbleHistory[bubbleHistoryIdx];
+    updateBubbleHistoryUI();
+    scheduleBubbleAutoHide(9000);
+  }
+});
+histNextBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (bubbleHistoryIdx < bubbleHistory.length - 1) {
+    bubbleHistoryIdx++;
+    speechText.innerText = bubbleHistory[bubbleHistoryIdx];
+    updateBubbleHistoryUI();
+    scheduleBubbleAutoHide(9000);
+  }
+});
+bubbleCopyBtn?.addEventListener('click', async (e) => {
+  e.stopPropagation();
+  const txt = (speechText?.innerText || '').trim();
+  if (!txt) return;
+  try {
+    await navigator.clipboard.writeText(txt);
+    bubbleCopyBtn.textContent = 'Copiado!';
+    setTimeout(() => { bubbleCopyBtn.textContent = 'Copiar'; }, 1400);
+  } catch (_) {}
+});
+
+function applyFullscreenBehavior(active) {
+  isFullscreenActive = Boolean(active);
+  const wantHide = isFullscreenActive && fullscreenMode === 'hide';
+  document.body.classList.toggle('fs-hidden', wantHide);
+  if (wantHide) {
+    closeCtxMenu();
+    closeChat();
+  }
+  syncHitRects();
+}
+
+function closeCtxMenu() {
+  if (!ctxMenu || !ctxMenu.classList.contains('open')) return;
+  ctxMenu.classList.remove('open');
+  syncHitRects();
+}
+
+async function openCtxMenu(clientX, clientY) {
+  if (!ctxMenu) return;
+  let skins = [];
+  try {
+    skins = (await invoke?.('skins_list')) || [];
+  } catch (_) {}
+
+  ctxMenu.innerHTML = '';
+  const addItem = (label, badge, onClick) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ctx-item';
+    const sp1 = document.createElement('span');
+    sp1.textContent = label;
+    btn.appendChild(sp1);
+    if (badge) {
+      const sp2 = document.createElement('span');
+      sp2.className = 'ctx-badge';
+      sp2.textContent = badge;
+      btn.appendChild(sp2);
+    }
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeCtxMenu();
+      onClick();
+    });
+    ctxMenu.appendChild(btn);
+  };
+
+  if (scheduledShutdownAt > Date.now() + 1000) {
+    const remStr = formatRemainingMs(scheduledShutdownAt - Date.now());
+    addItem(`Desligar PC (${remStr})`, 'Cancelar', async () => {
+      await invoke('cancel_shutdown').catch(() => {});
+      scheduledShutdownAt = 0;
+      broadcastReminders();
+      showBubble('Desligamento agendado cancelado.', 3500);
+    });
+    const sepShut = document.createElement('div');
+    sepShut.className = 'ctx-sep';
+    ctxMenu.appendChild(sepShut);
+  }
+
+  addItem(perchedHwnd !== null || currentMood === 'sit' ? 'Descer pra barra' : 'Sentar na janela', '', () => {
+    if (perchedHwnd !== null || currentMood === 'sit') returnToTaskbar();
+    else tryAutoPerchOnWindow().then((ok) => { if (!ok) setMood('sit'); });
+  });
+  addItem('Passeio automático', roamingEnabled ? 'ON' : 'OFF', () => {
+    roamingEnabled = !roamingEnabled;
+    if (!roamingEnabled) stopWalking(true);
+    else scheduleNextRoam(3500);
+    showBubble(roamingEnabled ? 'Passeio automático ligado.' : 'Passeio pausado.', 3200);
+  });
+  addItem('Falas espontâneas', spontaneousEnabled ? 'ON' : 'OFF', () => {
+    spontaneousEnabled = !spontaneousEnabled;
+    if (spontaneousEnabled) scheduleNextChatter();
+    showBubble(spontaneousEnabled ? 'Falas espontâneas ligadas.' : 'Modo silencioso ligado.', 3200);
+  });
+
+  if (skins.length > 0) {
+    const sep = document.createElement('div');
+    sep.className = 'ctx-sep';
+    ctxMenu.appendChild(sep);
+
+    const toggleSkinsBtn = document.createElement('button');
+    toggleSkinsBtn.type = 'button';
+    toggleSkinsBtn.className = 'ctx-item';
+    const spLbl = document.createElement('span');
+    spLbl.textContent = `Skins (${skins.length})`;
+    const spArrow = document.createElement('span');
+    spArrow.className = 'ctx-badge';
+    spArrow.textContent = '▸';
+    toggleSkinsBtn.append(spLbl, spArrow);
+
+    const listWrap = document.createElement('div');
+    listWrap.className = 'ctx-skins';
+    skins.forEach((s) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ctx-item';
+      const sp1 = document.createElement('span');
+      sp1.textContent = s.name;
+      btn.appendChild(sp1);
+      if (s.active || s.id === currentSkinId) {
+        const sp2 = document.createElement('span');
+        sp2.className = 'ctx-badge';
+        sp2.textContent = '✓';
+        btn.appendChild(sp2);
+      }
+      btn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        closeCtxMenu();
+        try {
+          await invoke('skins_set_active', { skinId: s.id });
+          await applySkin(s.id);
+        } catch (_) {}
+      });
+      listWrap.appendChild(btn);
+    });
+
+    toggleSkinsBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const opening = !listWrap.classList.contains('open');
+      listWrap.classList.toggle('open', opening);
+      spArrow.textContent = opening ? '▾' : '▸';
+      // Reposiciona caso o menu passe da borda inferior ao expandir
+      const mh = ctxMenu.offsetHeight || 240;
+      const curTop = parseInt(ctxMenu.style.top, 10) || 8;
+      if (curTop + mh > window.innerHeight - 8) {
+        ctxMenu.style.top = `${Math.max(8, window.innerHeight - mh - 8)}px`;
+      }
+      syncHitRects();
+    });
+
+    ctxMenu.append(toggleSkinsBtn, listWrap);
+  }
+
+  const sep2 = document.createElement('div');
+  sep2.className = 'ctx-sep';
+  ctxMenu.appendChild(sep2);
+  addItem('Configurações...', '', () => invoke?.('open_settings')?.catch(() => {}));
+
+  ctxMenu.classList.add('open');
+  const mw = ctxMenu.offsetWidth || 185;
+  const mh = ctxMenu.offsetHeight || 220;
+  const left = Math.max(8, Math.min(window.innerWidth - mw - 8, clientX));
+  const top = Math.max(8, Math.min(window.innerHeight - mh - 8, clientY - mh * 0.4));
+  ctxMenu.style.left = `${Math.round(left)}px`;
+  ctxMenu.style.top = `${Math.round(top)}px`;
+  syncHitRects();
+}
+
+wrapper.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  openCtxMenu(e.clientX, e.clientY);
+});
+window.addEventListener('mousedown', (e) => {
+  if (ctxMenu?.classList.contains('open') && !ctxMenu.contains(e.target)) {
+    closeCtxMenu();
+  }
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeCtxMenu();
+});
 
 let hitRectsRaf = null;
 let lastHitRectsSig = '';
@@ -378,7 +698,7 @@ function syncHitRects() {
   hitRectsRaf = requestAnimationFrame(() => {
     hitRectsRaf = null;
     const rects = HIT_ELEMENTS
-      .filter((el) => !el.classList.contains('ui-hidden'))
+      .filter((el) => el && !el.classList.contains('ui-hidden') && (el !== ctxMenu || el.classList.contains('open')))
       .map((el) => el.getBoundingClientRect())
       .filter((r) => r.width > 0 && r.height > 0)
       .map((r) => ({
@@ -409,7 +729,10 @@ function scheduleBubbleAutoHide(delayMs = 9000) {
 }
 
 function showBubble(text, autoHideMs = 9000) {
-  if (typeof text === 'string') speechText.innerText = text;
+  if (typeof text === 'string') {
+    speechText.innerText = text;
+    if (autoHideMs > 0) recordBubbleMessage(text);
+  }
   speechBubble.classList.remove('ui-hidden');
   syncHitRects();
   if (autoHideMs > 0) scheduleBubbleAutoHide(autoHideMs);
@@ -484,7 +807,7 @@ if (tauriEvent?.listen) {
         micIndicator?.classList.add('active');
         if (!voiceWorkersReady) {
           voiceInitInProgress = true;
-          showBubble('⏳ Iniciando microfone...', 0);
+          showBubble('Iniciando microfone...', 0);
           await invoke('init_voice');
           voiceWorkersReady = true;
           voiceInitInProgress = false;
@@ -493,9 +816,27 @@ if (tauriEvent?.listen) {
       }
       awaitingCommand = true;
       awaitingUntil = Date.now() + WAKE_WINDOW_MS;
+      clearTimeout(directVoiceTimeout);
+      if (directVoiceOneshot) {
+        directVoiceTimeout = setTimeout(() => {
+          directVoiceTimeout = null;
+          if (directVoiceOneshot && awaitingCommand && !isTranscribing) {
+            awaitingCommand = false;
+            directVoiceOneshot = false;
+            voiceEnabled = false;
+            isListeningVoice = false;
+            micBtn.classList.remove('listening');
+            micIndicator?.classList.remove('active');
+            stopMicCapture();
+            if (!isSpeaking && !isThinking && !isWalking) {
+              sprite.src = SPRITES[currentMood] || SPRITES.idle;
+            }
+          }
+        }, WAKE_WINDOW_MS + 500);
+      }
       sprite.src = SPRITES.listen;
       playVoiceBeep(740, 0.12);
-      showBubble('🎙️ Pode falar direto... (Alt+V)', 16000);
+      showBubble('Pode falar direto... (Alt+V)', 16000);
     } catch (err) {
       voiceInitInProgress = false;
       directVoiceOneshot = false;
@@ -562,10 +903,19 @@ function triggerBounce() {
   }, 450);
 }
 
+let angryShakeTimer = null;
 function setMood(mood) {
+  const prevMood = currentMood;
   const effectiveMood = (perchedHwnd !== null && mood !== 'drag') ? 'sit' : mood;
   currentMood = SPRITES[effectiveMood] ? effectiveMood : 'idle';
   wrapper.classList.toggle('music-groove', currentMood === 'music' && !isWalking && !isDragging);
+  if (currentMood === 'angry' && prevMood !== 'angry' && !gamePerfMode) {
+    clearTimeout(angryShakeTimer);
+    wrapper.classList.remove('angry-shake');
+    void wrapper.offsetWidth;
+    wrapper.classList.add('angry-shake');
+    angryShakeTimer = setTimeout(() => wrapper.classList.remove('angry-shake'), 380);
+  }
   if (!isWalking) {
     sprite.src = SPRITES[currentMood];
   }
@@ -594,7 +944,9 @@ function stopWalking(restoreIdle = true) {
   clearInterval(walkFrameTimer);
   walkMoveTimer = null;
   walkFrameTimer = null;
+  wrapper.classList.remove('shimeji-hop');
   sprite.style.setProperty('--flip', '1');
+  sprite.style.setProperty('--tilt', '0deg');
   if (restoreIdle && !isDragging) {
     if (perchedHwnd === null && currentMood !== 'sit') {
       currentMood = 'idle';
@@ -605,6 +957,7 @@ function stopWalking(restoreIdle = true) {
 
 async function startWalk(force = false) {
   if (!invoke || isWalking) return;
+  const hopMode = !currentSkinHasWalk;
   if (!force) {
     const busy =
       !roamingEnabled ||
@@ -653,23 +1006,29 @@ async function startWalk(force = false) {
   if (Math.abs(targetX - bounds.win_x) < 40) return;
 
   isWalking = true;
+  wrapper.classList.remove('music-groove');
   resetIdleTimer();
   scheduleBubbleAutoHide(2500);
   const dir = targetX > bounds.win_x ? 1 : -1;
-  sprite.style.setProperty('--flip', dir > 0 ? '1' : '-1');
-  sprite.style.setProperty('--tilt', '0deg');
+  sprite.style.setProperty('--flip', hopMode ? (dir > 0 ? '-1' : '1') : (dir > 0 ? '1' : '-1'));
+  sprite.style.setProperty('--tilt', hopMode ? '-4deg' : '0deg');
 
-  let frameIdx = 0;
-  sprite.src = WALK_FRAMES[0];
-  walkFrameTimer = setInterval(() => {
-    if (!isWalking) return;
-    frameIdx = (frameIdx + 1) % WALK_FRAMES.length;
-    sprite.src = WALK_FRAMES[frameIdx];
-  }, 125);
+  if (hopMode) {
+    sprite.src = SPRITES.idle;
+    wrapper.classList.add('shimeji-hop');
+  } else {
+    let frameIdx = 0;
+    sprite.src = WALK_FRAMES[0];
+    walkFrameTimer = setInterval(() => {
+      if (!isWalking) return;
+      frameIdx = (frameIdx + 1) % WALK_FRAMES.length;
+      sprite.src = WALK_FRAMES[frameIdx];
+    }, 125);
+  }
 
   let curX = bounds.win_x;
   const walkY = bounds.win_y;
-  const stepPx = Math.max(2, Math.round(2.6 * bounds.scale));
+  const stepPx = Math.max(2, Math.round((hopMode ? 3.1 : 2.6) * bounds.scale));
   let moveInFlight = false;
 
   walkMoveTimer = setInterval(() => {
@@ -694,38 +1053,102 @@ async function startWalk(force = false) {
 
 function clearAutoPerch() {
   perchedHwnd = null;
+  perchedRelX = null;
   clearInterval(perchWatchTimer);
   clearTimeout(perchLeaveTimer);
   perchWatchTimer = null;
   perchLeaveTimer = null;
 }
 
-async function glideWindowTo(targetX, targetY, durationMs = 420) {
-  let bounds;
-  try {
-    bounds = await invoke('get_desktop_bounds');
-  } catch {
+function startPerchMonitor(hwnd, relX, autoLeave = false) {
+  perchedHwnd = hwnd;
+  perchedRelX = typeof relX === 'number' ? relX : null;
+  clearInterval(perchWatchTimer);
+  let perchCheckInFlight = false;
+  perchWatchTimer = setInterval(async () => {
+    if (perchCheckInFlight) return;
+    if (perchedHwnd === null || isDragging || currentMood !== 'sit') {
+      clearAutoPerch();
+      return;
+    }
+    perchCheckInFlight = true;
+    try {
+      const alivePos = await invoke('check_perch_alive', { hwnd: perchedHwnd, relX: perchedRelX });
+      if (!alivePos) {
+        returnToTaskbar();
+      } else {
+        const b = await invoke('get_desktop_bounds');
+        if (Math.abs(b.win_x - alivePos.x) > 3 || Math.abs(b.win_y - alivePos.y) > 3) {
+          invoke('move_window_pos', { x: alivePos.x, y: alivePos.y }).catch(() => {});
+        }
+      }
+    } catch {
+      clearAutoPerch();
+    } finally {
+      perchCheckInFlight = false;
+    }
+  }, 650);
+
+  clearTimeout(perchLeaveTimer);
+  if (autoLeave) {
+    perchLeaveTimer = setTimeout(() => {
+      if (perchedHwnd !== null && currentMood === 'sit' && !isSpeaking && !isThinking && !isDragging) {
+        returnToTaskbar();
+      }
+    }, 45000 + Math.random() * 25000);
+  }
+}
+
+function spawnTransitionSparks(count = 10) {
+  if (gamePerfMode || !wrapper || !sprite) return;
+  const isNatal = /natal/i.test(currentSkinId || '');
+  const isSakura = currentUiTheme === 'sakura';
+  const symbols = isNatal ? ['❄', '✦', '•'] : isSakura ? ['❀', '✧', '•'] : ['✦', '✧', '★', '•'];
+  const sRect = sprite.getBoundingClientRect();
+  const wRect = wrapper.getBoundingClientRect();
+  const cx = sRect.left - wRect.left + sRect.width * 0.5;
+  const cy = sRect.top - wRect.top + sRect.height * 0.48;
+
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement('span');
+    el.className = 'fx-spark';
+    el.textContent = symbols[Math.floor(Math.random() * symbols.length)];
+    el.style.left = `${Math.round(cx + (Math.random() - 0.5) * 90)}px`;
+    el.style.top = `${Math.round(cy + (Math.random() - 0.5) * 140)}px`;
+    el.style.fontSize = `${10 + Math.random() * 8}px`;
+    el.style.color = isNatal ? '#f8fafc' : isSakura ? '#f9a8d4' : 'var(--accent-soft)';
+    el.style.textShadow = '0 0 8px rgba(var(--accent-soft-rgb), 0.9)';
+    el.style.setProperty('--dx', `${Math.round((Math.random() - 0.5) * 70)}px`);
+    el.style.setProperty('--dy', `${Math.round(-12 - Math.random() * 44)}px`);
+    wrapper.appendChild(el);
+    setTimeout(() => el.remove(), 600);
+  }
+}
+
+async function starlightMoveTo(targetX, targetY) {
+  if (!invoke || isDragging) return;
+  spawnTransitionSparks(12);
+  wrapper.classList.remove('starlight-in');
+  wrapper.classList.add('starlight-out');
+  await new Promise((r) => setTimeout(r, 240));
+  if (isDragging) {
+    wrapper.classList.remove('starlight-out');
     return;
   }
-  const startX = bounds.win_x;
-  const startY = bounds.win_y;
-  const steps = Math.max(8, Math.round(durationMs / 25));
-  for (let i = 1; i <= steps; i++) {
-    if (isDragging) return;
-    const t = i / steps;
-    const ease = 1 - Math.pow(1 - t, 3);
-    const nx = Math.round(startX + (targetX - startX) * ease);
-    const ny = Math.round(startY + (targetY - startY) * ease);
-    await invoke('move_window_pos', { x: nx, y: ny }).catch(() => {});
-    await new Promise((r) => setTimeout(r, 25));
-  }
+  await invoke('move_window_pos', { x: targetX, y: targetY }).catch(() => {});
+  wrapper.classList.remove('starlight-out');
+  wrapper.classList.add('starlight-in');
+  spawnTransitionSparks(12);
+  await new Promise((r) => setTimeout(r, 290));
+  wrapper.classList.remove('starlight-in');
+  syncHitRects();
 }
 
 async function returnToTaskbar() {
   clearAutoPerch();
   try {
     const bounds = await invoke('get_desktop_bounds');
-    await glideWindowTo(bounds.win_x, bounds.floor_y, 380);
+    await starlightMoveTo(bounds.win_x, bounds.floor_y);
   } catch (_) {}
   if (!isSpeaking && !isThinking && !isDragging && !ttsPlaying) {
     setMood('idle');
@@ -743,43 +1166,12 @@ async function tryAutoPerchOnWindow() {
   if (!target) return false;
 
   resetIdleTimer();
-  triggerBounce();
-  await glideWindowTo(target.snap_x, target.snap_y, 460);
+  await starlightMoveTo(target.snap_x, target.snap_y);
   if (isDragging) return true;
 
-  perchedHwnd = target.hwnd;
   setMood('sit');
   syncHitRects();
-
-  // Monitora se a janela fechou/minimizou/moveu
-  clearInterval(perchWatchTimer);
-  perchWatchTimer = setInterval(async () => {
-    if (perchedHwnd === null || isDragging || currentMood !== 'sit') {
-      clearAutoPerch();
-      return;
-    }
-    try {
-      const aliveY = await invoke('check_perch_alive', { hwnd: perchedHwnd });
-      if (aliveY === null || aliveY === undefined) {
-        returnToTaskbar();
-      } else {
-        const b = await invoke('get_desktop_bounds');
-        if (Math.abs(b.win_y - aliveY) > 4) {
-          invoke('move_window_pos', { x: b.win_x, y: aliveY }).catch(() => {});
-        }
-      }
-    } catch {
-      clearAutoPerch();
-    }
-  }, 1200);
-
-  // Depois de ~40-65s sentada, desce sozinha pra barra de tarefas
-  clearTimeout(perchLeaveTimer);
-  perchLeaveTimer = setTimeout(() => {
-    if (perchedHwnd !== null && currentMood === 'sit' && !isSpeaking && !isThinking && !isDragging) {
-      returnToTaskbar();
-    }
-  }, 40000 + Math.random() * 25000);
+  startPerchMonitor(target.hwnd, target.snap_x - target.win_left, true);
 
   return true;
 }
@@ -872,6 +1264,7 @@ function startPendulumDecay() {
 async function beginPendulumDrag() {
   if (!invoke || isDragging) return;
   isDragging = true;
+  wrapper.classList.remove('music-groove');
   clearAutoPerch();
   stopWalking(false);
   stopPendulumDecay();
@@ -892,6 +1285,7 @@ async function beginPendulumDrag() {
   }
 
   let lastCx = info.last_cx;
+  let lastVx = 0;
   let maxShake = 0;
 
   while (isDragging) {
@@ -911,6 +1305,7 @@ async function beginPendulumDrag() {
 
     // Física real de pêndulo (pivô no topo): arrastar pra direita (+vx) joga as pernas pra trás/esquerda (+ângulo horário)
     const vxClamped = Math.max(-45, Math.min(45, res.vx));
+    lastVx = lastVx * 0.5 + vxClamped * 0.5;
     maxShake = Math.max(maxShake, Math.abs(vxClamped));
     const inertia = vxClamped * 0.18;
     const spring = -pendulumAngle * 0.10;
@@ -923,29 +1318,65 @@ async function beginPendulumDrag() {
 
   isDragging = false;
 
-  // Verifica se soltou perto da borda superior de alguma janela aberta -> senta nela!
-  let perched = false;
+  // Verifica se soltou perto da borda superior de alguma janela aberta -> senta nela e acompanha X+Y!
+  let perched = null;
   try {
     const perch = await invoke('find_window_perch');
     if (perch) {
       await invoke('move_window_pos', { x: perch.snap_x, y: perch.snap_y });
-      perched = true;
+      perched = perch;
     }
   } catch (_) {}
 
   if (perched) {
     setMood('sit');
+    startPerchMonitor(perched.hwnd, perched.snap_x - perched.win_left, false);
     showBubble('Acomodei aqui em cima.', 3200);
     if (spontaneousEnabled) speakVoice('Acomodei aqui em cima.');
-  } else if (maxShake > 32 && !isSpeaking && !isThinking) {
-    setMood('angry');
-    showBubble('Ei, não me chacoalha assim!', 3500);
-    if (spontaneousEnabled) speakVoice('Ei, não me chacoalha assim!');
-    setTimeout(() => {
-      if (currentMood === 'angry' && !isSpeaking && !isThinking && !ttsPlaying) setMood('idle');
-    }, 3200);
-  } else if (!isSpeaking && !isThinking && !ttsPlaying) {
-    setMood(currentMood === 'sit' ? 'idle' : (currentMood || 'idle'));
+  } else {
+    // Gravidade suave + arremesso até a barra de tarefas se soltou no ar
+    let fellHard = false;
+    try {
+      const b = await invoke('get_desktop_bounds');
+      if (b && b.win_y < b.floor_y - 12) {
+        let fx = b.win_x;
+        let fy = b.win_y;
+        let vx = Math.max(-22, Math.min(22, lastVx * b.scale * 0.55));
+        let vy = 0;
+        const gravity = 0.72 * b.scale;
+        const maxVy = 17 * b.scale;
+        fellHard = Math.abs(lastVx) > 26 || (b.floor_y - b.win_y) > 360 * b.scale;
+        for (let step = 0; step < 95; step++) {
+          if (isDragging) break;
+          vy = Math.min(maxVy, vy + gravity);
+          fx += vx;
+          fy += vy;
+          vx *= 0.96;
+          if (fx < b.min_x) { fx = b.min_x; vx = -vx * 0.4; }
+          if (fx > b.max_x) { fx = b.max_x; vx = -vx * 0.4; }
+          if (fy >= b.floor_y) {
+            fy = b.floor_y;
+            await invoke('move_window_pos', { x: Math.round(fx), y: Math.round(fy) }).catch(() => {});
+            break;
+          }
+          await invoke('move_window_pos', { x: Math.round(fx), y: Math.round(fy) }).catch(() => {});
+          await new Promise((r) => setTimeout(r, 16));
+        }
+        triggerBounce();
+      }
+    } catch (_) {}
+
+    if ((maxShake > 32 || fellHard) && !isSpeaking && !isThinking) {
+      setMood('angry');
+      const msg = fellHard && maxShake <= 32 ? 'Ei, não me joga assim!' : 'Ei, não me chacoalha assim!';
+      showBubble(msg, 3500);
+      if (spontaneousEnabled) speakVoice(msg);
+      setTimeout(() => {
+        if (currentMood === 'angry' && !isSpeaking && !isThinking && !ttsPlaying) setMood('idle');
+      }, 3200);
+    } else if (!isSpeaking && !isThinking && !ttsPlaying) {
+      setMood(currentMood === 'sit' ? 'idle' : (currentMood || 'idle'));
+    }
   }
 
   startPendulumDecay();
@@ -990,16 +1421,10 @@ window.addEventListener('mousemove', (e) => {
   sprite.style.setProperty('--tilt', `${angle.toFixed(2)}deg`);
 });
 
-// Headpat e partículas de carinho
+// Headpat e partículas de carinho (adaptado pelo preset de personalidade sem if/else gigante)
 function getHeadpatLines() {
-  return [
-    { mood: 'angry', text: 'Ei, vai bagunçar meu cabelo.' },
-    { mood: 'smug',  text: 'Tô fingindo que não gostei.' },
-    { mood: 'angry', text: 'Mais um carinho e eu muto seu Spotify.' },
-    { mood: 'smug',  text: `Tá carente hoje${vocative()}?` },
-    { mood: 'music', text: 'Hmph... tá, mais dois segundos.' },
-    { mood: 'smug',  text: 'Não me trata como bicho de estimação... mas continua.' },
-  ];
+  const preset = PERSONALITIES[currentPersonality] || PERSONALITIES.original;
+  return preset.headpat(vocative());
 }
 
 let patAccum = 0;
@@ -1137,13 +1562,15 @@ function formatRemainingMs(ms) {
 
 function broadcastReminders() {
   if (!invoke) return;
-  const payload = activeReminders.map((r) => ({
+  const list = activeReminders.map((r) => ({
     id: r.id,
     label: r.label,
     kind: r.kind,
     fireAt: r.fireAt,
   }));
-  invoke('reminders_broadcast_list', { list: payload }).catch(() => {});
+  invoke('reminders_broadcast_list', {
+    list: { list, shutdownAt: scheduledShutdownAt > Date.now() ? scheduledShutdownAt : 0 },
+  }).catch(() => {});
 }
 
 function scheduleReminder(label, delayMs, { kind = 'reminder', onTrigger = null } = {}) {
@@ -1281,8 +1708,88 @@ async function tryDirectLocalCommand(message) {
     }
   }
   if (/^\/comentar$/i.test(trimmed)) {
-    setTimeout(() => triggerSpontaneousComment(true), 120);
     return null;
+  }
+
+  // 0.07. Previsão do Tempo ao vivo (Open-Meteo grátis, sem API Key)
+  const weatherMatch =
+    trimmed.match(/^\/clima(?:\s+(.+))?$/i) ||
+    trimmed.match(/^(?:como\s+(?:t[áa]|est[áa])\s+o\s+(?:tempo|clima)|qual\s+(?:[ée]\s+)?a\s+previs[ãa]o\s+do\s+tempo|vai\s+chover|quantos\s+graus(?:\s+(?:t[áa]|est[áa]|faz))?)(?:\s+(?:hoje|agora))?(?:\s+(?:em|na|no)\s+(.+?))?[?.!]*$/i);
+  if (weatherMatch) {
+    const cityArg = (weatherMatch[1] || '').trim().replace(/[?.!]+$/, '') || userCity;
+    if (!cityArg) {
+      return '[MOOD: idle] Me diz a cidade (ex: "/clima São Paulo") ou salva sua cidade em Configurações → Memória.';
+    }
+    try {
+      const w = await invoke('get_weather', { city: cityArg });
+      const t = Math.round(w.temp_c);
+      const fl = Math.round(w.feels_like_c);
+      const rainTxt = w.rain_chance >= 40 ? ` • ${w.rain_chance}% de chance de chuva` : '';
+      return `[MOOD: smug] Em ${w.city} faz ${t}°C (sensação ${fl}°C), ${w.condition}, umidade ${w.humidity}%${rainTxt}.`;
+    } catch (e) {
+      return `[MOOD: angry] ${e}`;
+    }
+  }
+
+  // 0.08. Lista de Tarefas (To-Do)
+  if (/^(?:\/tarefas|minhas\s+tarefas|lista\s+de\s+tarefas|o\s+que\s+(?:eu\s+)?(?:tenho\s+pra|falta)\s+fazer(?:\s+hoje)?)[?.!]*$/i.test(trimmed)) {
+    const items = (await invoke('tasks_list')) || [];
+    const pending = items.filter((t) => !t.done);
+    if (!pending.length) {
+      return '[MOOD: smug] Nenhuma tarefa pendente na sua lista. Tudo em dia!';
+    }
+    const listStr = pending.slice(0, 8).map((t, i) => `${i + 1}) ${t.text}`).join(' • ');
+    return `[MOOD: idle] Pendentes (${pending.length}): ${listStr}`;
+  }
+  const addTaskMatch =
+    trimmed.match(/^\/tarefa\s+(.+)/i) ||
+    trimmed.match(/^(?:adiciona|adicionar|coloca|colocar|anota|nova\s+tarefa)\s+(?:na\s+(?:minha\s+)?lista(?:\s+de\s+tarefas)?|nas\s+tarefas)?[:\s-]+(.+)/i);
+  if (addTaskMatch && !/^lembra/i.test(trimmed)) {
+    const txt = addTaskMatch[1].trim().replace(/[?.!]+$/, '');
+    if (txt.length >= 2) {
+      await invoke('tasks_add', { text: txt });
+      return `[MOOD: smug] Tarefa adicionada: "${txt}".`;
+    }
+  }
+  const doneTaskMatch = trimmed.match(/^(?:marca|marcar|conclui|concluir|feito|finaliza|finalizar)\s+(?:a\s+tarefa\s+)?(.+?)(?:\s+como\s+(?:feita?|conclu[íi]da?))?[?.!]*$/i);
+  if (doneTaskMatch) {
+    const q = doneTaskMatch[1].trim().toLowerCase();
+    const items = (await invoke('tasks_list')) || [];
+    const target = items.find((t) => !t.done && (String(t.id) === q || t.text.toLowerCase().includes(q)));
+    if (target) {
+      await invoke('tasks_toggle', { id: target.id });
+      return `[MOOD: smug] Boa! Marquei "${target.text}" como concluída.`;
+    }
+  }
+  const delTaskMatch = trimmed.match(/^(?:remove|remover|apaga|apagar)\s+(?:a\s+)?tarefa\s+(.+)/i);
+  if (delTaskMatch) {
+    const q = delTaskMatch[1].trim();
+    await invoke('tasks_remove', { query: q });
+    return `[MOOD: idle] Removi "${q}" da lista de tarefas.`;
+  }
+
+  // 0.06. Rotinas rápidas (Modo Foco & Desligamento agendado)
+  if (/^(?:\/foco|modo\s+foco|ativa(?:r)?\s+(?:o\s+)?modo\s+foco)$/i.test(trimmed)) {
+    spontaneousEnabled = false;
+    startPomodoroCycle(25, 5);
+    return '[MOOD: smug] Modo foco ativado: Pomodoro 25/5 iniciado e modo silencioso ligado. Bom foco!';
+  }
+  if (/^(?:\/cancelar-?desligar|cancela(?:r)?\s+(?:o\s+)?desligamento)$/i.test(trimmed)) {
+    const msg = await invoke('cancel_shutdown');
+    scheduledShutdownAt = 0;
+    broadcastReminders();
+    return `[MOOD: idle] ${msg}`;
+  }
+  const shutMatch = trimmed.match(/^(?:\/desligar|desliga(?:r)?(?:\s+(?:o\s+)?(?:pc|computador))?)\s+(?:(?:em|daqui\s+(?:a\s+)?)?\s*)(\d+(?:[.,]\d+)?)\s*(s|seg|segundos?|m|min|minutos?|h|hr|horas?)/i);
+  if (shutMatch) {
+    const ms = parseDurationToMs(shutMatch[1], shutMatch[2]);
+    const secs = Math.round(ms / 1000);
+    if (secs >= 30 && secs <= 86400) {
+      await invoke('schedule_shutdown', { seconds: secs });
+      scheduledShutdownAt = Date.now() + secs * 1000;
+      broadcastReminders();
+      return `[MOOD: smug] Fechado! O PC vai desligar em ${formatRemainingMs(ms)}. Se mudar de ideia, diz "cancelar desligamento".`;
+    }
   }
 
   // 0.05. Lembretes, Timers & Pomodoro com voz
@@ -1567,6 +2074,7 @@ let voiceInitInProgress = false;
 let awaitingCommand = false;
 let awaitingUntil = 0;
 let directVoiceOneshot = false;
+let directVoiceTimeout = null;
 
 let micStream = null;
 let micAudioCtx = null;
@@ -1576,9 +2084,19 @@ let isTranscribing = false;
 let voiceBusy = false;
 
 let ttsAudioCtx = null;
+let audioSuspendTimer = null;
 let currentAudioPlayer = null;
 let currentAudioUrl = null;
 let lipSyncTimer = null;
+
+function scheduleAudioCtxSuspend() {
+  clearTimeout(audioSuspendTimer);
+  audioSuspendTimer = setTimeout(() => {
+    if (ttsAudioCtx && ttsAudioCtx.state === 'running' && !ttsPlaying && !ttsPending && !ttsQueueRunning) {
+      ttsAudioCtx.suspend().catch(() => {});
+    }
+  }, 30000);
+}
 let ttsPending = false;
 let ttsPlaying = false;
 let ttsPendingTimer = null;
@@ -1671,6 +2189,7 @@ function stopCurrentAudio() {
   ttsSessionId++;
   ttsQueue = [];
   ttsQueueRunning = false;
+  try { window.speechSynthesis?.cancel(); } catch (_) {}
   if (lipSyncTimer) {
     clearInterval(lipSyncTimer);
     lipSyncTimer = null;
@@ -1745,7 +2264,7 @@ async function playTtsPayload(audioBase64, mime, { clearQueue = true } = {}) {
       const now = performance.now();
       const isSeated = currentMood === 'sit' || perchedHwnd !== null;
       const talkSprite = currentMood === 'idle' ? SPRITES.talk_calm : SPRITES.talk;
-      if (!isWalking && !isSeated && now - lastSwitchAt >= MIN_HOLD_MS) {
+      if (!gamePerfMode && !isWalking && !isSeated && now - lastSwitchAt >= MIN_HOLD_MS) {
         if (!isTalkFrame && smoothAmp > 6.0) {
           isTalkFrame = true;
           lastSwitchAt = now;
@@ -1781,6 +2300,7 @@ async function playTtsPayload(audioBase64, mime, { clearQueue = true } = {}) {
     }
     voiceIgnoreUntil = Date.now() + 650; // trava anti-eco após terminar de falar
     scheduleBubbleAutoHide(7000);
+    scheduleAudioCtxSuspend();
     resetIdleTimer();
   };
 
@@ -1803,6 +2323,76 @@ async function playTtsPayload(audioBase64, mime, { clearQueue = true } = {}) {
   });
 }
 
+function pickSoftPtBrVoice() {
+  if (!('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  return (
+    voices.find((v) => /thalita.*natural/i.test(v.name)) ||
+    voices.find((v) => /francisca.*natural/i.test(v.name)) ||
+    voices.find((v) => /natural/i.test(v.name) && /pt-BR/i.test(v.lang)) ||
+    voices.find((v) => /pt-BR/i.test(v.lang) && !/daniel|antonio/i.test(v.name)) ||
+    voices.find((v) => /pt-BR/i.test(v.lang)) ||
+    null
+  );
+}
+if ('speechSynthesis' in window) {
+  window.speechSynthesis.getVoices();
+}
+
+function playEdgeNeuralSpeech(text, sessionId) {
+  return new Promise((resolve) => {
+    if (!('speechSynthesis' in window) || sessionId !== ttsSessionId) {
+      resolve();
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utt = new SpeechSynthesisUtterance(text);
+    utt.lang = 'pt-BR';
+    const voice = pickSoftPtBrVoice();
+    if (voice) utt.voice = voice;
+    utt.rate = 1.04;
+    utt.pitch = 1.06;
+    utt.volume = ttsVolume;
+
+    let mouthTimer = null;
+    let safetyTimer = null;
+    let mouthOpen = false;
+    let done = false;
+    const stopMouth = () => {
+      if (done) return;
+      done = true;
+      if (mouthTimer) { clearInterval(mouthTimer); mouthTimer = null; }
+      if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
+      ttsPlaying = false;
+      if (!isWalking && !isDragging) {
+        sprite.src = SPRITES[currentMood] || SPRITES.idle;
+      }
+      resolve();
+    };
+
+    safetyTimer = setTimeout(() => {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+      stopMouth();
+    }, Math.max(8000, text.length * 140));
+
+    utt.onstart = () => {
+      if (sessionId !== ttsSessionId) { window.speechSynthesis.cancel(); stopMouth(); return; }
+      ttsPlaying = true;
+      if (!gamePerfMode) {
+        const talkSprite = currentMood === 'idle' ? SPRITES.talk_calm : SPRITES.talk;
+        mouthTimer = setInterval(() => {
+          if (sessionId !== ttsSessionId || !ttsPlaying || isWalking || isDragging || currentMood === 'sit' || perchedHwnd !== null) return;
+          mouthOpen = !mouthOpen;
+          sprite.src = mouthOpen ? talkSprite : (SPRITES[currentMood] || SPRITES.idle);
+        }, 160);
+      }
+    };
+    utt.onend = stopMouth;
+    utt.onerror = stopMouth;
+    window.speechSynthesis.speak(utt);
+  });
+}
+
 async function drainTtsQueue(sessionId) {
   if (ttsQueueRunning) return;
   ttsQueueRunning = true;
@@ -1812,7 +2402,11 @@ async function drainTtsQueue(sessionId) {
       const payload = await nextPromise;
       if (sessionId !== ttsSessionId) break;
       if (payload && payload.audio_base64) {
-        await playTtsPayload(payload.audio_base64, payload.mime, { clearQueue: false });
+        if (payload.mime === 'edge-neural') {
+          await playEdgeNeuralSpeech(payload.audio_base64, sessionId);
+        } else {
+          await playTtsPayload(payload.audio_base64, payload.mime, { clearQueue: false });
+        }
       }
     }
   } finally {
@@ -1845,13 +2439,53 @@ async function speakVoice(text) {
 }
 
 // Comentários espontâneos
+let recentCuriosities = [];
+let lastCuriosityTopic = '';
+let lastIdleQuipIdx = -1;
+
+const CURIOSITY_TOPICS = [
+  'astronomia e espaço',
+  'fundo do mar e criaturas abissais',
+  'história antiga e civilizações perdidas',
+  'bastidores de jogos clássicos e retrô',
+  'invenções criadas por acidente',
+  'fenômenos bizarros da física',
+  'psicologia e funcionamento do cérebro humano',
+  'mitologia grega, nórdica ou japonesa',
+  'animais raros e comportamentos incomuns',
+  'curiosidades sobre música e instrumentos',
+  'bastidores do cinema e animações',
+  'culinária e origem de comidas famosas',
+  'corpo humano e sentidos',
+  'geografia e lugares extremos da Terra',
+  'computação antiga e história da internet',
+  'arquitetura e monumentos antigos',
+  'línguas, palavras curiosas e etimologia',
+  'clima, tempestades e fenômenos naturais',
+  'arte, pintura e obras famosas',
+  'robótica e exploração espacial',
+  'insetos e natureza microscópica',
+  'esportes e recordes improváveis',
+  'sonhos, sono e memória humana',
+  'plantas e árvores fora do comum',
+  'cultura japonesa e animes clássicos',
+  'matemática curiosa no dia a dia',
+  'navios, aviação e grandes viagens',
+  'química no cotidiano',
+  'economia e objetos que já foram moeda',
+  'ilusões de ótica e percepção visual',
+];
+
 function getIdleQuips() {
   return [
     { mood: 'smug',  text: `Bebe uma água aí${vocative()}, antes que você vire uma uva passa.` },
     { mood: 'idle',  text: 'Tô só de olho no que você tá aprontando nessa tela.' },
     { mood: 'smug',  text: `Postura${vocative()}. Sua coluna agradece.` },
-    { mood: 'idle',  text: 'Se precisar que eu abra algo ou delegue pro Hermes, é só falar.' },
     { mood: 'music', text: 'Um sonzinho no Spotify agora caía bem, hein.' },
+    { mood: 'smug',  text: 'Levanta um minutinho e estica as costas, nem que seja pra fingir que se cuida.' },
+    { mood: 'smug',  text: 'Relaxa, não tô julgando o que tá aberto aí. Muito.' },
+    { mood: 'smug',  text: 'Prometo que não vou contar pra ninguém quanto tempo você passou aqui hoje.' },
+    { mood: 'idle',  text: 'Admiro a dedicação... mesmo sem saber se isso é produtivo.' },
   ];
 }
 
@@ -1867,6 +2501,13 @@ function pickTimeQuip(hour) {
   }
   const quips = getIdleQuips();
   return quips[Math.floor(Math.random() * quips.length)];
+}
+
+function invokeWithTimeout(cmd, args, timeoutMs = 10000) {
+  return Promise.race([
+    invoke(cmd, args),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
+  ]);
 }
 
 async function triggerSpontaneousComment(force = false) {
@@ -1898,21 +2539,24 @@ async function triggerSpontaneousComment(force = false) {
   const hhmm = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const roll = Math.random();
 
-  // 45% comentário sobre a janela ativa na tela, 30% fato curioso/aleatório, 25% frase solta
-  if (ctx.title && (roll < 0.45 || (force && roll < 0.6))) {
+  const presetTone = (PERSONALITIES[currentPersonality] || PERSONALITIES.original).tone;
+  const extraTone = personalityCustom ? ` ${personalityCustom}.` : '';
+
+  // 45% comentário sobre a janela ativa na tela, 33% fato curioso/aleatório, 22% frase solta
+  if (ctx.title && (roll < 0.45 || (force && roll < 0.5))) {
     try {
-      const prompt = `Agora são ${hhmm}. A janela aberta ${ownerOf()} é: "${ctx.title.slice(0, 100)}". Faça UM comentário espontâneo bem curto (máximo 1 frase, humor seco e amigável, sem tags de ação além de [MOOD: idle] ou [MOOD: smug]).`;
-      const reply = await invoke('chat_ollama', {
+      const prompt = `Agora são ${hhmm}. A janela aberta ${ownerOf()} é: "${ctx.title.slice(0, 100)}". Faça UM comentário espontâneo bem curto (máximo 1 frase, sem tags de ação além de [MOOD: idle] ou [MOOD: smug]).`;
+      const reply = await invokeWithTimeout('chat_ollama', {
         messages: [
           {
             role: 'system',
-            content: `Você é Aster, assistente de desktop ${ownerOf()}. Personalidade seca, bem-humorada e informal em PT-BR. Responda sempre com [MOOD: idle] ou [MOOD: smug] seguido de 1 única frase bem curta.`,
+            content: `Você é Aster, assistente de desktop ${ownerOf()}. Personalidade: ${presetTone}${extraTone} Responda sempre com [MOOD: idle] ou [MOOD: smug] seguido de 1 única frase bem curta.`,
           },
           { role: 'user', content: prompt },
         ],
         temperature: 0.88,
         numCtx: 1024,
-      });
+      }, 22000);
       if (reply && reply.trim()) {
         await speakText(reply, true);
         return;
@@ -1920,19 +2564,32 @@ async function triggerSpontaneousComment(force = false) {
     } catch (_) {}
   } else if (roll < 0.78 || force) {
     try {
-      const prompt = 'Conte UM fato curioso, aleatório e realmente interessante (de ciência, tecnologia, games, música ou cultura pop) em no máximo 1 frase curta e informal no seu estilo seco.';
-      const reply = await invoke('chat_ollama', {
+      let topic = CURIOSITY_TOPICS[Math.floor(Math.random() * CURIOSITY_TOPICS.length)];
+      if (topic === lastCuriosityTopic) {
+        topic = CURIOSITY_TOPICS[(CURIOSITY_TOPICS.indexOf(topic) + 7) % CURIOSITY_TOPICS.length];
+      }
+      lastCuriosityTopic = topic;
+      const avoidLine = recentCuriosities.length
+        ? ` NÃO repita nenhum destes assuntos já ditos recentemente: ${recentCuriosities.join(' | ')}.`
+        : '';
+      const prompt = `Conte UM fato curioso, real, verificado e pouco óbvio sobre "${topic}" em no máximo 1 frase curta em português brasileiro natural.${avoidLine}`;
+      const reply = await invokeWithTimeout('chat_ollama', {
         messages: [
           {
             role: 'system',
-            content: `Você é Aster, assistente de desktop ${ownerOf()}. Personalidade seca, inteligente e informal em PT-BR. Comece com [MOOD: smug] ou [MOOD: idle] seguido de 1 frase bem curta.`,
+            content: `Você é Aster, assistente de desktop ${ownerOf()}. Personalidade: ${presetTone}${extraTone} Comece com [MOOD: smug] ou [MOOD: idle] seguido de 1 frase curta, clara e correta em PT-BR (não invente palavras nem misture idiomas).`,
           },
           { role: 'user', content: prompt },
         ],
-        temperature: 0.95,
+        temperature: 0.78,
         numCtx: 1024,
-      });
+      }, 22000);
       if (reply && reply.trim()) {
+        const cleanCur = reply.replace(/\[MOOD:[^\]]+\]/gi, '').trim().slice(0, 90);
+        if (cleanCur) {
+          recentCuriosities.push(cleanCur);
+          if (recentCuriosities.length > 10) recentCuriosities.shift();
+        }
         await speakText(reply, true);
         return;
       }
@@ -1940,10 +2597,15 @@ async function triggerSpontaneousComment(force = false) {
   }
 
   const quips = getIdleQuips();
-  const pick =
-    Math.random() < 0.35
-      ? pickTimeQuip(hour)
-      : quips[Math.floor(Math.random() * quips.length)];
+  let pick;
+  if (Math.random() < 0.35) {
+    pick = pickTimeQuip(hour);
+  } else {
+    let idx = Math.floor(Math.random() * quips.length);
+    if (idx === lastIdleQuipIdx && quips.length > 1) idx = (idx + 1) % quips.length;
+    lastIdleQuipIdx = idx;
+    pick = quips[idx];
+  }
   await speakText(`[MOOD: ${pick.mood}] ${pick.text}`, true);
 }
 
@@ -2036,6 +2698,8 @@ function handleSpokenText(transcript) {
 
   if (awaitingCommand) {
     awaitingCommand = false;
+    clearTimeout(directVoiceTimeout);
+    directVoiceTimeout = null;
     const wasOneshot = directVoiceOneshot;
     directVoiceOneshot = false;
     if (wasOneshot) {
@@ -2052,7 +2716,7 @@ function handleSpokenText(transcript) {
 
   const command = findWake(clean);
   if (command === null) {
-    showBubble(`👂 Ouvi "${clean}" (diga "Aster" antes ou use Alt+V)`, 4500);
+    showBubble(`Ouvi "${clean}" (diga "Aster" antes ou use Alt+V)`, 4500);
     return;
   }
 
@@ -2088,7 +2752,7 @@ async function finishPhrase(frames) {
     const inputRate = micAudioCtx?.sampleRate || SAMPLE_RATE;
     const wavBase64 = encodeWAVBase64(merged, inputRate);
 
-    showBubble('🎧 Processando...', 0);
+    showBubble('Processando voz...', 0);
     const heard = await invoke('transcribe_audio', { wavBase64 });
     vlog('whisper:', JSON.stringify(heard));
 
@@ -2098,12 +2762,12 @@ async function finishPhrase(frames) {
       handleSpokenText(heard);
     } else {
       voiceState.noise = Math.min(0.025, Math.max(voiceState.noise, meanRms * 0.45));
-      showBubble('🎙️ Escutando... (diga "Aster" + pedido)', 4000);
+      showBubble('Escutando... (diga "Aster" + pedido)', 4000);
     }
   } catch (err) {
     console.error('[STT]', err);
     if (voiceEnabled) {
-      showBubble(`⚠️ STT: ${String(err).slice(0, 75)}`, 8000);
+      showBubble(`Erro STT: ${String(err).slice(0, 75)}`, 8000);
     }
   } finally {
     isTranscribing = false;
@@ -2200,7 +2864,7 @@ async function startMicCapture() {
           voicedFrames = consecutiveVoice;
           silenceFrames = 0;
           sprite.src = SPRITES.listen;
-          showBubble('🔴 Captando voz...', 0);
+          showBubble('Captando voz...', 0);
         }
       } else {
         consecutiveVoice = 0;
@@ -2227,7 +2891,7 @@ async function startMicCapture() {
       if (voicedCount < MIN_VOICED_FRAMES) {
         isListeningVoice = false;
         sprite.src = SPRITES[currentMood] || SPRITES.idle;
-        speechText.innerText = '🎙️ Escutando... (diga "Aster" + pedido)';
+        speechText.innerText = 'Escutando... (diga "Aster" + pedido)';
         return;
       }
       isListeningVoice = false;
@@ -2271,14 +2935,14 @@ micBtn.addEventListener('click', async () => {
     try {
       if (!voiceWorkersReady) {
         voiceInitInProgress = true;
-        showBubble('⏳ Iniciando Whisper e Voz (1ª vez pode baixar o modelo)...', 0);
+        showBubble('Iniciando microfone (1ª vez pode baixar modelo)...', 0);
         await invoke('init_voice');
         voiceWorkersReady = true;
         voiceInitInProgress = false;
       }
       if (!voiceEnabled) return; // usuário cancelou durante o carregamento
       await startMicCapture();
-      showBubble('🎙️ Escutando... (diga "Aster" + pedido)', 5000);
+      showBubble('Escutando... (diga "Aster" + pedido)', 5000);
     } catch (err) {
       voiceInitInProgress = false;
       voiceEnabled = false;
@@ -2288,6 +2952,9 @@ micBtn.addEventListener('click', async () => {
       showBubble(`Erro na voz: ${err?.message || err}`, 9000);
     }
   } else {
+    clearTimeout(directVoiceTimeout);
+    directVoiceTimeout = null;
+    directVoiceOneshot = false;
     micBtn.classList.remove('listening');
     micIndicator?.classList.remove('active');
     awaitingCommand = false;
@@ -2299,7 +2966,10 @@ micBtn.addEventListener('click', async () => {
 });
 
 // Fala e roteamento (comandos locais, Ollama e Hermes)
+let speakSeq = 0;
+
 async function speakText(rawText, forceVoice = false) {
+  const mySeq = ++speakSeq;
   resetIdleTimer();
   triggerBounce();
   isSpeaking = true;
@@ -2311,7 +2981,7 @@ async function speakText(rawText, forceVoice = false) {
   if (moodMatch) mood = moodMatch[1].toLowerCase();
   if (/\[SPOTIFY_PLAY:/i.test(rawText)) mood = 'music';
   if (perchedHwnd !== null) mood = 'sit';
-  currentMood = SPRITES[mood] ? mood : 'idle';
+  setMood(mood);
   const isSeated = currentMood === 'sit' || perchedHwnd !== null;
   if (isSeated && !isWalking) {
     sprite.src = SPRITES.sit;
@@ -2322,40 +2992,49 @@ async function speakText(rawText, forceVoice = false) {
     .trim();
 
   const textToShow = cleanText || '...';
+  recordBubbleMessage(textToShow);
 
   // Dispara síntese Fish Audio em paralelo (silencioso se não configurado ou desligado)
   if (cleanText) {
     speakVoice(cleanText);
   }
 
-  showBubble('', 0);
-  let lastTalkToggle = 0;
-  let talkOpen = false;
-  const TEXT_TALK_INTERVAL_MS = 260;
-  const talkSprite = currentMood === 'idle' ? SPRITES.talk_calm : SPRITES.talk;
-
-  for (let i = 0; i < textToShow.length; i++) {
-    const char = textToShow[i];
-    speechText.textContent += char;
+  // Em Modo Jogo Leve, exibe o texto de uma vez (1 único repaint em vez de 100+ repaints em cima do DirectX)
+  if (gamePerfMode) {
+    showBubble(textToShow, 0);
     speechBubble.scrollTop = speechBubble.scrollHeight;
+  } else {
+    showBubble('', 0);
+    let lastTalkToggle = 0;
+    let talkOpen = false;
+    const TEXT_TALK_INTERVAL_MS = 260;
+    const talkSprite = currentMood === 'idle' ? SPRITES.talk_calm : SPRITES.talk;
 
-    // Só anima por texto se o lip-sync do áudio real não estiver ativo e ela não estiver sentada/andando
-    if (!ttsPlaying && !isSeated && !isWalking) {
-      const now = performance.now();
-      if (/[.!?]/.test(char)) {
-        talkOpen = false;
-        lastTalkToggle = now;
-        sprite.src = SPRITES[currentMood];
-      } else if (now - lastTalkToggle >= TEXT_TALK_INTERVAL_MS) {
-        talkOpen = !talkOpen;
-        lastTalkToggle = now;
-        sprite.src = talkOpen ? talkSprite : SPRITES[currentMood];
+    for (let i = 0; i < textToShow.length; i++) {
+      if (mySeq !== speakSeq) return; // Interrompido por uma nova fala/comando -> aborta sem embaralhar!
+      const char = textToShow[i];
+      speechText.textContent += char;
+      speechBubble.scrollTop = speechBubble.scrollHeight;
+
+      // Só anima por texto se o lip-sync do áudio real não estiver ativo e ela não estiver sentada/andando
+      if (!ttsPlaying && !isSeated && !isWalking) {
+        const now = performance.now();
+        if (/[.!?]/.test(char)) {
+          talkOpen = false;
+          lastTalkToggle = now;
+          sprite.src = SPRITES[currentMood];
+        } else if (now - lastTalkToggle >= TEXT_TALK_INTERVAL_MS) {
+          talkOpen = !talkOpen;
+          lastTalkToggle = now;
+          sprite.src = talkOpen ? talkSprite : SPRITES[currentMood];
+        }
       }
-    }
 
-    await new Promise((r) => setTimeout(r, 24));
+      await new Promise((r) => setTimeout(r, 24));
+    }
   }
 
+  if (mySeq !== speakSeq) return;
   isSpeaking = false;
   if (!ttsPlaying) {
     if (!isWalking) {
@@ -2439,6 +3118,7 @@ async function askAster(message) {
       return;
     }
     if (/^\/comentar$/i.test(message.trim())) {
+      await triggerSpontaneousComment(true);
       return;
     }
 
@@ -2514,9 +3194,11 @@ async function askAster(message) {
     let streamedVisible = false;
     let streamMoodApplied = false;
     let streamLastTalkToggle = 0;
+    let streamLastPaintAt = 0;
     let streamTalkOpen = false;
     let unlistenChunk = null;
     let spokenPrefixLen = 0;
+    speakSeq++; // Cancela qualquer typewriter anterior de speakText() antes de começar o streaming
     stopCurrentAudio();
     const streamTtsSession = ttsSessionId;
 
@@ -2551,13 +3233,18 @@ async function askAster(message) {
 
         const visible = sanitizeStreamingText(streamRaw);
         if (visible) {
+          const nowMs = performance.now();
+          const paintInterval = gamePerfMode ? 220 : 90;
           if (!streamedVisible) {
             streamedVisible = true;
-            triggerBounce();
-            showBubble('', 0);
+            if (!gamePerfMode) triggerBounce();
+            showBubble(visible, 0);
+            streamLastPaintAt = nowMs;
+          } else if (nowMs - streamLastPaintAt >= paintInterval) {
+            streamLastPaintAt = nowMs;
+            speechText.textContent = visible;
+            speechBubble.scrollTop = speechBubble.scrollHeight;
           }
-          speechText.textContent = visible;
-          speechBubble.scrollTop = speechBubble.scrollHeight;
 
           // Pré-dispara a voz assim que a primeira frase fecha (. ! ?) durante o streaming!
           const remaining = visible.slice(spokenPrefixLen);
@@ -2569,11 +3256,10 @@ async function askAster(message) {
           }
 
           const isSeated = currentMood === 'sit' || perchedHwnd !== null;
-          if (!ttsPlaying && !isSeated && !isWalking) {
-            const now = performance.now();
-            if (now - streamLastTalkToggle >= 240) {
+          if (!gamePerfMode && !ttsPlaying && !isSeated && !isWalking) {
+            if (nowMs - streamLastTalkToggle >= 240) {
               streamTalkOpen = !streamTalkOpen;
-              streamLastTalkToggle = now;
+              streamLastTalkToggle = nowMs;
               const talkSprite = currentMood === 'idle' ? SPRITES.talk_calm : SPRITES.talk;
               sprite.src = streamTalkOpen ? talkSprite : (SPRITES[currentMood] || SPRITES.idle);
             }
@@ -2618,6 +3304,7 @@ async function askAster(message) {
         .replace(/\[(MOOD|OPEN_APP|CLOSE_APP|OPEN_URL|SPOTIFY_PLAY|WPP|DISCORD_DM|MEDIA|REMEMBER|DELEGATE):[^\]]+\]/gi, '')
         .trim();
       speechText.textContent = cleanFinal || '...';
+      recordBubbleMessage(cleanFinal);
       speechBubble.scrollTop = speechBubble.scrollHeight;
       const tailToSpeak = cleanFinal.slice(spokenPrefixLen).trim();
       if (tailToSpeak) {
@@ -2675,10 +3362,25 @@ setInterval(() => {
   }
 }, 5000);
 
+function isDedicatedMusicApp(info) {
+  if (!info || !info.playing) return false;
+  const app = String(info.app || '').toLowerCase();
+  const title = String(info.title || '').toLowerCase();
+  // Ignora apps de mensagem/chamada e vídeos/ASMR/podcasts
+  if (/(whatsapp|discord|telegram|teams|zoom|skype)/i.test(app)) return false;
+  if (/\b(asmr|podcast|aula|tutorial|gameplay|live|cortes|epis[oó]dio|ep\.?\s*\d+)\b/i.test(title)) return false;
+  // Só ativa dança/fone em players dedicados de música (não em abas genéricas do navegador)
+  return /(spotify|applemusic|itunes|tidal|deezer|soundcloud|foobar|aimp|winamp|cider|plexamp|amazonmusic|youtubemusic|ytmusic|music\.ui|zune|groove)/i.test(app);
+}
+
 async function pollNowPlaying() {
   if (!invoke || document.hidden) return;
   try {
-    const info = (await invoke('get_now_playing')) || { playing: false, title: '', artist: '', app: '' };
+    const rawInfo = (await invoke('get_now_playing')) || { playing: false, title: '', artist: '', app: '' };
+    const info = {
+      ...rawInfo,
+      playing: isDedicatedMusicApp(rawInfo),
+    };
     const wasPlaying = nowPlaying.playing;
     nowPlaying = info;
 
@@ -2754,21 +3456,34 @@ async function pollLolGame() {
     try {
       const ctx = await invoke('get_active_window_context');
       isFullscreenApp = Boolean(ctx?.is_fullscreen);
+      applyFullscreenBehavior(isFullscreenApp);
       const detected = ctx?.title ? await invoke('detect_known_game', { windowTitle: ctx.title }) : null;
       if (detected) {
         activeGameName = detected;
         const busyNow = isSpeaking || isThinking || ttsPlaying || ttsPending || isDragging || isListeningVoice;
-        if (lolEnabled && !announcedGames.has(detected) && !busyNow && spontaneousEnabled && Date.now() - lastLolCommentAt > 25000) {
-          announcedGames.add(detected);
+        const lastAnnounced = announcedGames.get(detected) || 0;
+        const canAnnounceAgain = Date.now() - lastAnnounced > 20 * 60 * 1000;
+        if (lolEnabled && canAnnounceAgain && !busyNow && spontaneousEnabled && Date.now() - lastLolCommentAt > 25000) {
+          announcedGames.set(detected, Date.now());
           lastLolCommentAt = Date.now();
           await speakText(`[MOOD: smug] ${detected} aberto! Boa partida${vocative()} — vou ficar de olho.`, true);
         }
       } else if (!lolState.in_game) {
-        activeGameName = '';
+        // Não desliga o Modo Jogo só porque o usuário clicou na Aster para digitar
+        const isAsterWin = /aster/i.test(ctx?.title || '');
+        if (!isAsterWin) activeGameName = '';
       }
     } catch (_) {}
 
     if (!lolEnabled) {
+      setGamePerfMode(Boolean(activeGameName || isFullscreenApp));
+      return;
+    }
+
+    // Só consulta a API local do LoL (porta 2999) se LoL estiver ativo/em partida, ou 1x a cada 30s em background
+    lolProbeCounter++;
+    const shouldProbeLol = lolState.in_game || activeGameName === 'League of Legends' || (lolProbeCounter % 6 === 0);
+    if (!shouldProbeLol) {
       setGamePerfMode(Boolean(activeGameName || isFullscreenApp));
       return;
     }
@@ -2778,6 +3493,10 @@ async function pollLolGame() {
     if (!st || !st.in_game) {
       lolState = { in_game: false, summoner: '', champion: '', kills: 0, deaths: 0, assists: 0 };
       lastLolEventId = -1;
+      pendingMultikill = 0;
+      lastAnnouncedMultikill = 0;
+      clearTimeout(pendingMultikillTimer);
+      pendingMultikillTimer = null;
       setGamePerfMode(Boolean(activeGameName || isFullscreenApp));
       return;
     }
@@ -2794,7 +3513,27 @@ async function pollLolGame() {
 
     const busy = isSpeaking || isThinking || ttsPlaying || ttsPending || isDragging || isListeningVoice;
     const now = Date.now();
+    if (now - lastMultikillResetAt > 25000) lastAnnouncedMultikill = 0;
+
     let reaction = null;
+    let bypassCooldown = false;
+    let bestMultikill = 0;
+
+    const announceMultikill = async (streak) => {
+      if (!spontaneousEnabled || streak < 2) return;
+      const names = { 2: 'Double Kill', 3: 'Triple Kill', 4: 'Quadra Kill', 5: 'PENTAKILL' };
+      const label = names[streak] || `${streak} kills`;
+      const isEscalation = streak > lastAnnouncedMultikill;
+      const nowMs = Date.now();
+      if (!isEscalation && nowMs - lastLolCommentAt <= 35000) return;
+      lastLolCommentAt = nowMs;
+      lastAnnouncedMultikill = streak;
+      lastMultikillResetAt = nowMs;
+      const msg = streak >= 5
+        ? `[MOOD: smug] PENTAKILL!! Amassou geral${vocative()}!`
+        : `[MOOD: smug] ${label}!! Jogou muito${vocative()}!`;
+      await speakText(msg, true);
+    };
 
     for (const ev of events) {
       if (ev.id <= lastLolEventId) continue;
@@ -2803,21 +3542,43 @@ async function pollLolGame() {
       if (ev.name === 'FirstBlood' && isMe) {
         reaction = `[MOOD: smug] First Blood de ${st.champion || 'campeão'}! Começou amassando${vocative()}.`;
       } else if (ev.name === 'Multikill' && isMe && ev.streak >= 2) {
-        const names = { 2: 'Double Kill', 3: 'Triple Kill', 4: 'Quadra Kill', 5: 'PENTAKILL' };
-        const label = names[ev.streak] || `${ev.streak} kills`;
-        reaction = `[MOOD: smug] ${label}!! Jogou muito${vocative()}!`;
+        bestMultikill = Math.max(bestMultikill, ev.streak);
+      } else if (ev.name === 'Ace') {
+        bypassCooldown = true;
+        reaction = `[MOOD: smug] ACE!! Time inteiro apagado do mapa${vocative()}!`;
       } else if (ev.name === 'BaronKill') {
         reaction = '[MOOD: smug] Barão na conta! Agora é fechar esse jogo.';
       } else if (ev.name === 'DragonKill' && isMe) {
         reaction = '[MOOD: idle] Dragão garantido. Controle de mapa em dia.';
       } else if (ev.name === 'GameEnd') {
+        bypassCooldown = true;
         reaction = ev.result === 'Win'
           ? `[MOOD: smug] Vitória de ${st.champion || 'boa'} (${st.kills}/${st.deaths}/${st.assists})! GG demais${vocative()}.`
           : `[MOOD: idle] Derrota dessa vez (${st.kills}/${st.deaths}/${st.assists}). Respira que a próxima sai.`;
       }
     }
 
-    if (reaction && !busy && spontaneousEnabled && now - lastLolCommentAt > 35000) {
+    if (bestMultikill >= 5) {
+      clearTimeout(pendingMultikillTimer);
+      pendingMultikillTimer = null;
+      pendingMultikill = 0;
+      await announceMultikill(bestMultikill);
+      return;
+    } else if (bestMultikill >= 2) {
+      pendingMultikill = Math.max(pendingMultikill, bestMultikill);
+      clearTimeout(pendingMultikillTimer);
+      // Espera 6s pra ver se a jogada sobe pra Triple / Quadra / Penta antes de anunciar
+      pendingMultikillTimer = setTimeout(async () => {
+        const streakToSay = pendingMultikill;
+        pendingMultikill = 0;
+        pendingMultikillTimer = null;
+        if (streakToSay >= 2 && !(isThinking || isDragging || isListeningVoice)) {
+          await announceMultikill(streakToSay);
+        }
+      }, 6000);
+    }
+
+    if (reaction && !busy && spontaneousEnabled && (bypassCooldown || now - lastLolCommentAt > 35000)) {
       lastLolCommentAt = now;
       await speakText(reaction, true);
     }
@@ -2853,15 +3614,39 @@ tauriEvent?.listen?.('aster-reminder-action', (ev) => {
     activeReminders.forEach((r) => clearTimeout(r.timerId));
     activeReminders = [];
     broadcastReminders();
+  } else if (p.action === 'shutdown') {
+    const secs = Math.max(30, Math.min(86400, Math.round(Number(p.seconds || 3600))));
+    invoke('schedule_shutdown', { seconds: secs })
+      .then(() => {
+        scheduledShutdownAt = Date.now() + secs * 1000;
+        broadcastReminders();
+        showBubble(`PC agendado pra desligar em ${formatRemainingMs(secs * 1000)}.`, 5000);
+      })
+      .catch(() => {});
+  } else if (p.action === 'cancel_shutdown') {
+    invoke('cancel_shutdown')
+      .then(() => {
+        scheduledShutdownAt = 0;
+        broadcastReminders();
+        showBubble('Desligamento agendado cancelado.', 4000);
+      })
+      .catch(() => {});
   }
 });
+
+function scheduleNextMediaPoll() {
+  const delay = gamePerfMode ? 10000 : (nowPlaying.playing ? 4000 : 8000);
+  setTimeout(async () => {
+    await pollNowPlaying();
+    scheduleNextMediaPoll();
+  }, delay);
+}
 
 setMode(false);
 refreshMemories();
 refreshTtsVolume();
 applySkin();
-pollNowPlaying();
-setInterval(pollNowPlaying, 4000);
+pollNowPlaying().finally(scheduleNextMediaPoll);
 pollLolGame();
 setInterval(pollLolGame, 5000);
 tauriEvent?.listen?.('aster-skin-changed', (ev) => {
@@ -2879,7 +3664,13 @@ tauriEvent?.listen?.('aster-settings-updated', (ev) => {
     }
     if (payload.ui_theme && window.applyAsterTheme) {
       currentUiTheme = payload.ui_theme;
-      window.applyAsterTheme(payload.ui_theme);
+      if (typeof payload.custom_accent === 'string') customAccent = payload.custom_accent.trim();
+      if (typeof payload.custom_bg === 'string') customBg = payload.custom_bg.trim();
+      window.applyAsterTheme(currentUiTheme, customAccent, customBg);
+    } else if ((typeof payload.custom_accent === 'string' || typeof payload.custom_bg === 'string') && window.applyAsterTheme) {
+      if (typeof payload.custom_accent === 'string') customAccent = payload.custom_accent.trim();
+      if (typeof payload.custom_bg === 'string') customBg = payload.custom_bg.trim();
+      window.applyAsterTheme(currentUiTheme, customAccent, customBg);
     }
     if (typeof payload.particles_enabled === 'boolean') {
       particlesEnabled = payload.particles_enabled;
@@ -2894,6 +3685,21 @@ tauriEvent?.listen?.('aster-settings-updated', (ev) => {
     }
     if (typeof payload.user_name === 'string') {
       userName = payload.user_name.trim();
+      history[0] = { role: 'system', content: buildSystemPrompt() };
+    }
+    if (typeof payload.user_city === 'string') {
+      userCity = payload.user_city.trim();
+    }
+    if (typeof payload.fullscreen_mode === 'string') {
+      fullscreenMode = payload.fullscreen_mode.trim().toLowerCase();
+      applyFullscreenBehavior(isFullscreenActive);
+    }
+    if (typeof payload.personality === 'string') {
+      currentPersonality = payload.personality.trim().toLowerCase() || 'original';
+      history[0] = { role: 'system', content: buildSystemPrompt() };
+    }
+    if (typeof payload.personality_custom === 'string') {
+      personalityCustom = payload.personality_custom.trim();
       history[0] = { role: 'system', content: buildSystemPrompt() };
     }
   } else {

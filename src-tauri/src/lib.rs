@@ -145,8 +145,10 @@ pub struct DragPollResult {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PerchTarget {
+    pub hwnd: isize,
     pub snap_x: i32,
     pub snap_y: i32,
+    pub win_left: i32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,6 +156,24 @@ pub struct AutoPerchTarget {
     pub hwnd: isize,
     pub snap_x: i32,
     pub snap_y: i32,
+    pub win_left: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PerchPos {
+    pub x: i32,
+    pub y: i32,
+}
+
+fn calc_sit_offset_px(scale: f64) -> i32 {
+    let pct = config::AppConfig::load()
+        .sprite_scale
+        .parse::<f64>()
+        .unwrap_or(100.0)
+        .clamp(75.0, 130.0)
+        / 100.0;
+    // Em 100% dá 382px; escala proporcionalmente pra 75%..130% sem flutuar nem afundar na borda
+    ((536.0 - 154.0 * pct) * scale).round() as i32
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -225,13 +245,13 @@ mod win_drag {
         center_x: i32,
         sit_line_y: i32,
         snap_dist: i32,
-    ) -> Option<i32> {
+    ) -> Option<(isize, i32, i32)> {
         struct SearchCtx {
             self_pid: u32,
             center_x: i32,
             sit_line_y: i32,
             snap_dist: i32,
-            best_top: Option<i32>,
+            best: Option<(isize, i32, i32)>,
         }
 
         extern "system" fn enum_cb(hwnd: isize, lparam: isize) -> i32 {
@@ -288,7 +308,7 @@ mod win_drag {
                     && ctx.center_x <= rect.right - 40
                     && (rect.top - ctx.sit_line_y).abs() <= ctx.snap_dist
                 {
-                    ctx.best_top = Some(rect.top);
+                    ctx.best = Some((hwnd, rect.left, rect.top));
                     return 0; // Primeira janela no Z-order (mais acima) vence!
                 }
             }
@@ -300,12 +320,12 @@ mod win_drag {
             center_x,
             sit_line_y,
             snap_dist,
-            best_top: None,
+            best: None,
         };
         unsafe {
             EnumWindows(enum_cb, (&mut ctx as *mut SearchCtx) as isize);
         }
-        ctx.best_top
+        ctx.best
     }
 
     pub fn find_auto_perch_window(
@@ -397,9 +417,14 @@ mod win_drag {
         ctx.found
     }
 
-    pub fn get_alive_window_top(hwnd: isize, min_top: i32) -> Option<i32> {
+    pub fn get_alive_window_rect(
+        self_pid: u32,
+        target_hwnd: isize,
+        min_top: i32,
+        seat_x_hint: i32,
+    ) -> Option<(i32, i32, i32)> {
         unsafe {
-            if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            if IsWindowVisible(target_hwnd) == 0 || IsIconic(target_hwnd) != 0 {
                 return None;
             }
             let mut rect = Rect {
@@ -408,13 +433,79 @@ mod win_drag {
                 right: 0,
                 bottom: 0,
             };
-            if GetWindowRect(hwnd, &mut rect) == 0 {
+            if GetWindowRect(target_hwnd, &mut rect) == 0 {
                 return None;
             }
             if rect.top < min_top || (rect.right - rect.left) < 260 {
                 return None;
             }
-            Some(rect.top)
+
+            // Verifica no Z-order se alguma janela visível acima cobriu o ponto de assento
+            struct CoverCtx {
+                self_pid: u32,
+                target_hwnd: isize,
+                px: i32,
+                py: i32,
+                covered: bool,
+            }
+            extern "system" fn cover_cb(hwnd: isize, lparam: isize) -> i32 {
+                let ctx = unsafe { &mut *(lparam as *mut CoverCtx) };
+                if hwnd == ctx.target_hwnd {
+                    return 0; // Chegou na janela alvo sem nada cobrindo
+                }
+                unsafe {
+                    if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                        return 1;
+                    }
+                    let mut pid: u32 = 0;
+                    GetWindowThreadProcessId(hwnd, &mut pid);
+                    if pid == ctx.self_pid {
+                        return 1;
+                    }
+                    let mut cloaked: u32 = 0;
+                    let hr = DwmGetWindowAttribute(
+                        hwnd,
+                        14,
+                        (&mut cloaked as *mut u32).cast::<c_void>(),
+                        std::mem::size_of::<u32>() as u32,
+                    );
+                    if hr == 0 && cloaked != 0 {
+                        return 1;
+                    }
+                    let mut title_buf = [0u16; 64];
+                    let len = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
+                    if len <= 0 {
+                        return 1;
+                    }
+                    let mut r = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+                    if GetWindowRect(hwnd, &mut r) == 0 {
+                        return 1;
+                    }
+                    if (r.right - r.left) < 200 || (r.bottom - r.top) < 120 {
+                        return 1;
+                    }
+                    if ctx.px >= r.left && ctx.px <= r.right && ctx.py >= r.top && ctx.py <= r.bottom {
+                        ctx.covered = true;
+                        return 0;
+                    }
+                }
+                1
+            }
+
+            let px = seat_x_hint.clamp(rect.left + 20, (rect.right - 20).max(rect.left + 20));
+            let py = rect.top + 14;
+            let mut cctx = CoverCtx {
+                self_pid,
+                target_hwnd,
+                px,
+                py,
+                covered: false,
+            };
+            EnumWindows(cover_cb, (&mut cctx as *mut CoverCtx) as isize);
+            if cctx.covered {
+                return None;
+            }
+            Some((rect.left, rect.right, rect.top))
         }
     }
 
@@ -526,17 +617,19 @@ fn find_window_perch(window: tauri::WebviewWindow) -> Result<Option<PerchTarget>
         let size = window.outer_size().map_err(|e| e.to_string())?;
         let scale = window.scale_factor().unwrap_or(1.0);
 
-        let sit_offset_px = (382.0 * scale) as i32;
+        let sit_offset_px = calc_sit_offset_px(scale);
         let center_x = pos.x + (size.width as i32) / 2;
         let sit_line_y = pos.y + sit_offset_px;
         let snap_dist = (72.0 * scale) as i32;
 
-        if let Some(edge_top) =
+        if let Some((hwnd, win_left, edge_top)) =
             win_drag::find_perch_edge(std::process::id(), center_x, sit_line_y, snap_dist)
         {
             return Ok(Some(PerchTarget {
+                hwnd,
                 snap_x: pos.x,
                 snap_y: edge_top - sit_offset_px,
+                win_left,
             }));
         }
         Ok(None)
@@ -561,7 +654,7 @@ fn find_auto_perch(window: tauri::WebviewWindow) -> Result<Option<AutoPerchTarge
         let scale = monitor.scale_factor();
         let size = window.outer_size().map_err(|e| e.to_string())?;
 
-        let sit_offset_px = (382.0 * scale) as i32;
+        let sit_offset_px = calc_sit_offset_px(scale);
         // Garante espaço para a cabeça da Aster acima da borda da janela
         let min_top = work.position.y + (220.0 * scale) as i32;
         let max_top = work.position.y + work.size.height as i32 - (160.0 * scale) as i32;
@@ -583,6 +676,7 @@ fn find_auto_perch(window: tauri::WebviewWindow) -> Result<Option<AutoPerchTarge
                 hwnd,
                 snap_x,
                 snap_y,
+                win_left: left,
             }));
         }
         Ok(None)
@@ -595,20 +689,40 @@ fn find_auto_perch(window: tauri::WebviewWindow) -> Result<Option<AutoPerchTarge
 }
 
 #[tauri::command]
-fn check_perch_alive(window: tauri::WebviewWindow, hwnd: isize) -> Result<Option<i32>, String> {
+fn check_perch_alive(
+    window: tauri::WebviewWindow,
+    hwnd: isize,
+    rel_x: Option<i32>,
+) -> Result<Option<PerchPos>, String> {
     #[cfg(windows)]
     {
         let scale = window.scale_factor().unwrap_or(1.0);
-        let sit_offset_px = (382.0 * scale) as i32;
+        let size = window.outer_size().map_err(|e| e.to_string())?;
+        let pos = window.outer_position().map_err(|e| e.to_string())?;
+        let sit_offset_px = calc_sit_offset_px(scale);
         let min_top = (140.0 * scale) as i32;
-        if let Some(top) = win_drag::get_alive_window_top(hwnd, min_top) {
-            return Ok(Some(top - sit_offset_px));
+        let seat_x_hint = pos.x + (size.width as i32) / 2;
+
+        if let Some((left, right, top)) =
+            win_drag::get_alive_window_rect(std::process::id(), hwnd, min_top, seat_x_hint)
+        {
+            let target_x = match rel_x {
+                Some(dx) => left + dx,
+                None => pos.x,
+            };
+            let min_allowed = left - (size.width as i32) / 3;
+            let max_allowed = (right - (size.width as i32) * 2 / 3).max(min_allowed);
+            let clamped_x = target_x.clamp(min_allowed, max_allowed);
+            return Ok(Some(PerchPos {
+                x: clamped_x,
+                y: top - sit_offset_px,
+            }));
         }
         Ok(None)
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, hwnd);
+        let _ = (window, hwnd, rel_x);
         Ok(None)
     }
 }
@@ -797,12 +911,13 @@ pub fn run() {
             let chatter_i = MenuItem::with_id(app, "chatter", "Falas Espontâneas: ON", true, None::<&str>)?;
             let roam_i = MenuItem::with_id(app, "roam", "Alternar Passeio Automático", true, None::<&str>)?;
             let autostart_i = MenuItem::with_id(app, "autostart", autostart_label, true, None::<&str>)?;
+            let recenter_i = MenuItem::with_id(app, "recenter", "Trazer pra tela principal", true, None::<&str>)?;
             let toggle_i = MenuItem::with_id(app, "toggle", "Mostrar / Esconder Aster", true, None::<&str>)?;
             let top_i = MenuItem::with_id(app, "top", "Alternar Sempre no Topo", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&chat_i, &settings_i, &chatter_i, &roam_i, &autostart_i, &toggle_i, &top_i, &quit_i],
+                &[&chat_i, &settings_i, &chatter_i, &roam_i, &autostart_i, &recenter_i, &toggle_i, &top_i, &quit_i],
             )?;
 
             let top_flag_menu = Arc::clone(&always_on_top_flag);
@@ -844,6 +959,23 @@ pub fn run() {
                             if let Some(win) = app.get_webview_window("main") {
                                 let _ = win.emit("aster-autostart-changed", next);
                             }
+                        }
+                    }
+                    "recenter" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            if let Ok(Some(mon)) = win.primary_monitor() {
+                                let work = mon.work_area();
+                                let scale = mon.scale_factor();
+                                if let Ok(size) = win.outer_size() {
+                                    let mx = (18.0 * scale) as i32;
+                                    let my = (10.0 * scale) as i32;
+                                    let x = work.position.x + work.size.width as i32 - size.width as i32 - mx;
+                                    let y = work.position.y + work.size.height as i32 - size.height as i32 - my;
+                                    let _ = win.set_position(PhysicalPosition::new(x, y));
+                                }
+                            }
+                            let _ = win.show();
+                            let _ = win.set_focus();
                         }
                     }
                     "toggle" => toggle_window_visibility(app),
@@ -898,6 +1030,9 @@ pub fn run() {
                 let rects_clone = Arc::clone(&rects_for_thread);
                 std::thread::spawn(move || {
                     let mut currently_ignoring = false;
+                    let mut last_cursor = (f64::NAN, f64::NAN);
+                    let mut last_win = (i32::MIN, i32::MIN);
+                    let mut idle_ticks: u8 = 0;
                     let pad = 6.0;
 
                     loop {
@@ -910,9 +1045,29 @@ pub fn run() {
                         let Ok(cursor) = win_clone.cursor_position() else {
                             continue;
                         };
+                        let cursor_moved = (cursor.x - last_cursor.0).abs() >= 1.0
+                            || (cursor.y - last_cursor.1).abs() >= 1.0;
+
+                        if !cursor_moved {
+                            idle_ticks = idle_ticks.wrapping_add(1);
+                            // Com mouse parado, só recheca posição da janela a cada ~210ms
+                            if !idle_ticks.is_multiple_of(6) {
+                                continue;
+                            }
+                        } else {
+                            idle_ticks = 0;
+                        }
+
                         let Ok(win_pos) = win_clone.inner_position() else {
                             continue;
                         };
+                        let win_moved = win_pos.x != last_win.0 || win_pos.y != last_win.1;
+                        if !cursor_moved && !win_moved {
+                            continue;
+                        }
+                        last_cursor = (cursor.x, cursor.y);
+                        last_win = (win_pos.x, win_pos.y);
+
                         let Ok(scale) = win_clone.scale_factor() else {
                             continue;
                         };
@@ -933,10 +1088,10 @@ pub fn run() {
                             _ => false,
                         };
 
-                        if want_ignore != currently_ignoring {
-                            if win_clone.set_ignore_cursor_events(want_ignore).is_ok() {
-                                currently_ignoring = want_ignore;
-                            }
+                        if want_ignore != currently_ignoring
+                            && win_clone.set_ignore_cursor_events(want_ignore).is_ok()
+                        {
+                            currently_ignoring = want_ignore;
                         }
                     }
                 });
@@ -983,6 +1138,8 @@ pub fn run() {
             brain::check_services_health,
             actions::open_app,
             actions::close_app,
+            actions::schedule_shutdown,
+            actions::cancel_shutdown,
             actions::open_url,
             actions::media_control,
             actions::play_spotify,
@@ -996,15 +1153,26 @@ pub fn run() {
             memory::memory_add,
             memory::memory_remove,
             memory::memory_clear,
+            memory::tasks_list,
+            memory::tasks_add,
+            memory::tasks_toggle,
+            memory::tasks_remove,
+            memory::tasks_clear_done,
             skins::skins_list,
             skins::skins_get_overrides,
             skins::skins_set_active,
             skins::skins_create,
             skins::skins_import_folder,
             skins::skins_open_folder,
+            skins::skins_import_zip,
+            skins::skins_export_zip,
+            skins::skins_delete,
+            skins::skins_gallery_list,
+            skins::skins_gallery_install,
             media::get_now_playing,
             games::get_lol_state,
             games::detect_known_game,
+            games::get_weather,
             updater::check_for_update,
             updater::install_update,
         ])

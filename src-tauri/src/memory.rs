@@ -2,12 +2,29 @@ use crate::config::find_project_root;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 const MAX_FACTS: usize = 50;
+const MAX_TASKS: usize = 50;
+
+fn memory_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TodoItem {
+    pub id: u64,
+    pub text: String,
+    pub done: bool,
+}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct MemoryStore {
+    #[serde(default)]
     facts: Vec<String>,
+    #[serde(default)]
+    tasks: Vec<TodoItem>,
 }
 
 fn memory_file_path() -> Result<PathBuf, String> {
@@ -42,6 +59,7 @@ fn save_store(store: &MemoryStore) -> Result<(), String> {
 
 #[tauri::command]
 pub fn memory_list() -> Result<Vec<String>, String> {
+    let _guard = memory_lock().lock().map_err(|_| "Lock memória falhou".to_string())?;
     Ok(load_store()?.facts)
 }
 
@@ -52,6 +70,7 @@ pub fn memory_add(fact: String) -> Result<Vec<String>, String> {
         return Err("Fato vazio.".into());
     }
 
+    let _guard = memory_lock().lock().map_err(|_| "Lock memória falhou".to_string())?;
     let mut store = load_store()?;
     let lower = clean.to_lowercase();
     if !store.facts.iter().any(|f| f.to_lowercase() == lower) {
@@ -72,6 +91,7 @@ pub fn memory_remove(query: String) -> Result<usize, String> {
         return Ok(0);
     }
 
+    let _guard = memory_lock().lock().map_err(|_| "Lock memória falhou".to_string())?;
     let mut store = load_store()?;
     let before = store.facts.len();
 
@@ -96,5 +116,77 @@ pub fn memory_remove(query: String) -> Result<usize, String> {
 
 #[tauri::command]
 pub fn memory_clear() -> Result<(), String> {
-    save_store(&MemoryStore::default())
+    let _guard = memory_lock().lock().map_err(|_| "Lock memória falhou".to_string())?;
+    let mut store = load_store()?;
+    store.facts.clear();
+    save_store(&store)
+}
+
+#[tauri::command]
+pub fn tasks_list() -> Result<Vec<TodoItem>, String> {
+    let _guard = memory_lock().lock().map_err(|_| "Lock memória falhou".to_string())?;
+    Ok(load_store()?.tasks)
+}
+
+#[tauri::command]
+pub fn tasks_add(text: String) -> Result<Vec<TodoItem>, String> {
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() {
+        return Err("Tarefa vazia.".into());
+    }
+    let _guard = memory_lock().lock().map_err(|_| "Lock memória falhou".to_string())?;
+    let mut store = load_store()?;
+    let next_id = store.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+    store.tasks.push(TodoItem {
+        id: next_id,
+        text: clean,
+        done: false,
+    });
+    if store.tasks.len() > MAX_TASKS {
+        let excess = store.tasks.len() - MAX_TASKS;
+        store.tasks.drain(0..excess);
+    }
+    save_store(&store)?;
+    Ok(store.tasks)
+}
+
+#[tauri::command]
+pub fn tasks_toggle(id: u64) -> Result<Vec<TodoItem>, String> {
+    let _guard = memory_lock().lock().map_err(|_| "Lock memória falhou".to_string())?;
+    let mut store = load_store()?;
+    if let Some(item) = store.tasks.iter_mut().find(|t| t.id == id) {
+        item.done = !item.done;
+        save_store(&store)?;
+    }
+    Ok(store.tasks)
+}
+
+#[tauri::command]
+pub fn tasks_remove(query: String) -> Result<Vec<TodoItem>, String> {
+    let trimmed = query.trim();
+    let _guard = memory_lock().lock().map_err(|_| "Lock memória falhou".to_string())?;
+    let mut store = load_store()?;
+    let before = store.tasks.len();
+    if let Ok(id) = trimmed.parse::<u64>() {
+        store.tasks.retain(|t| t.id != id);
+    } else {
+        let low = trimmed.to_lowercase();
+        store.tasks.retain(|t| !t.text.to_lowercase().contains(&low));
+    }
+    if store.tasks.len() != before {
+        save_store(&store)?;
+    }
+    Ok(store.tasks)
+}
+
+#[tauri::command]
+pub fn tasks_clear_done() -> Result<Vec<TodoItem>, String> {
+    let _guard = memory_lock().lock().map_err(|_| "Lock memória falhou".to_string())?;
+    let mut store = load_store()?;
+    let before = store.tasks.len();
+    store.tasks.retain(|t| !t.done);
+    if store.tasks.len() != before {
+        save_store(&store)?;
+    }
+    Ok(store.tasks)
 }

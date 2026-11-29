@@ -738,3 +738,49 @@ pub fn close_app(name: String) -> Result<String, String> {
         Err("Fechar aplicativos suportado apenas no Windows.".into())
     }
 }
+
+#[tauri::command]
+pub fn schedule_shutdown(seconds: u32) -> Result<String, String> {
+    let clamped = seconds.clamp(30, 86_400);
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("shutdown");
+        cmd.args(["/s", "/t", &clamped.to_string()]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Erro agendando desligamento: {e}"))?;
+        if out.status.success() {
+            Ok(format!("Desligamento agendado em {} segundos.", clamped))
+        } else {
+            Err("Não foi possível agendar o desligamento (já pode existir um agendado).".into())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = clamped;
+        Err("Desligamento agendado suportado apenas no Windows.".into())
+    }
+}
+
+#[tauri::command]
+pub fn cancel_shutdown() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("shutdown");
+        cmd.arg("/a");
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Erro cancelando desligamento: {e}"))?;
+        if out.status.success() {
+            Ok("Desligamento agendado cancelado.".into())
+        } else {
+            Ok("Nenhum desligamento estava agendado.".into())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Cancelamento suportado apenas no Windows.".into())
+    }
+}

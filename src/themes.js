@@ -114,10 +114,77 @@ window.ASTER_THEMES = {
     bubbleBg: 'rgba(14, 14, 17, 0.94)',
     pillBg: 'rgba(18, 18, 21, 0.92)',
   },
+  zero: {
+    name: 'Zero Imperial',
+    desc: 'Preto imperial, dourado real e violeta escuro — imponente e sombrio',
+    accent: '#d97706',
+    accentBright: '#f59e0b',
+    accentSoft: '#fcd34d',
+    accentText: '#fef3c7',
+    accentDeep: '#78350f',
+    accentMid: '#b45309',
+    accentRgb: '217, 119, 6',
+    accentSoftRgb: '252, 211, 77',
+    bgGlow: '#1c1228',
+    bgMid: '#0d0914',
+    bgDeep: '#06050a',
+    surface: 'rgba(21, 15, 30, 0.82)',
+    sidebar: 'rgba(13, 9, 20, 0.92)',
+    bubbleBg: 'rgba(12, 9, 18, 0.94)',
+    pillBg: 'rgba(16, 12, 24, 0.92)',
+  },
 };
 
-window.applyAsterTheme = function (themeId) {
-  const t = window.ASTER_THEMES[themeId] || window.ASTER_THEMES.gothic;
+function parseHexRgb(hex) {
+  if (typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex.trim())) return null;
+  const h = hex.trim().slice(1);
+  return [
+    parseInt(h.slice(0, 2), 16),
+    parseInt(h.slice(2, 4), 16),
+    parseInt(h.slice(4, 6), 16),
+  ];
+}
+
+function mixRgb(rgb, target, amount) {
+  return rgb.map((c, i) => Math.round(c + (target[i] - c) * amount));
+}
+
+function rgbToHex([r, g, b]) {
+  return '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+}
+
+window.applyAsterTheme = function (themeId, customAccentHex = '', customBgHex = '') {
+  const base = window.ASTER_THEMES[themeId] || window.ASTER_THEMES.gothic;
+  const t = { ...base };
+  const custom = parseHexRgb(customAccentHex);
+  if (custom) {
+    const bright = mixRgb(custom, [255, 255, 255], 0.22);
+    const soft = mixRgb(custom, [255, 255, 255], 0.45);
+    const text = mixRgb(custom, [255, 255, 255], 0.82);
+    const mid = mixRgb(custom, [0, 0, 0], 0.16);
+    const deep = mixRgb(custom, [0, 0, 0], 0.45);
+    t.accent = rgbToHex(custom);
+    t.accentBright = rgbToHex(bright);
+    t.accentSoft = rgbToHex(soft);
+    t.accentText = rgbToHex(text);
+    t.accentMid = rgbToHex(mid);
+    t.accentDeep = rgbToHex(deep);
+    t.accentRgb = custom.join(', ');
+    t.accentSoftRgb = bright.join(', ');
+  }
+  const bg = parseHexRgb(customBgHex);
+  if (bg) {
+    const deep = mixRgb(bg, [0, 0, 0], 0.35);
+    const glow = mixRgb(bg, [255, 255, 255], 0.12);
+    const surf = mixRgb(bg, [255, 255, 255], 0.06);
+    t.bgDeep = rgbToHex(deep);
+    t.bgMid = rgbToHex(bg);
+    t.bgGlow = rgbToHex(glow);
+    t.surface = `rgba(${surf[0]}, ${surf[1]}, ${surf[2]}, 0.86)`;
+    t.sidebar = `rgba(${deep[0]}, ${deep[1]}, ${deep[2]}, 0.94)`;
+    t.bubbleBg = `rgba(${bg[0]}, ${bg[1]}, ${bg[2]}, 0.94)`;
+    t.pillBg = `rgba(${surf[0]}, ${surf[1]}, ${surf[2]}, 0.92)`;
+  }
   const r = document.documentElement.style;
   r.setProperty('--accent', t.accent);
   r.setProperty('--accent-bright', t.accentBright);
