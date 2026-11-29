@@ -2,6 +2,15 @@
 
 Todas as mudanças relevantes do projeto são documentadas neste arquivo.
 
+## [1.4.1] - 2026-11-29
+
+### Melhorias & Correções
+- **Abrir qualquer app/jogo do Menu Iniciar (`.lnk`):** ao pedir para abrir programas fora da Steam (ex.: *"abre o Roblox"*, *"abre o Minecraft"*, *"abre o OBS"*, *"abre o Riot Client"*), a Aster agora encontra automaticamente o atalho instalado no Menu Iniciar do Windows (com prioridade inteligente e fallback direto para o `RobloxPlayerBeta.exe`), abrindo o app nativo em vez de cair no navegador.
+- **Efeito visual de raiva (`angry`) renovado:** corrigida a prioridade do tremor (`angry-shake`), adicionada marca de raiva estilo anime pulsante no cantinho da cabeça e contorno avermelhado sutil enquanto ela está brava.
+- **Auto-atualizador sem limite de API (`403 Forbidden`):** verificação de atualizações agora usa primeiro o redirect direto do GitHub (`/releases/latest`) sem limite de 60 requisições/hora por IP, mantendo a API do GitHub como fallback.
+
+---
+
 ## [1.4.0] - 2026-11-29
 
 ### Novos Recursos

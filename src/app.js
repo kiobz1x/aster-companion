@@ -909,12 +909,13 @@ function setMood(mood) {
   const effectiveMood = (perchedHwnd !== null && mood !== 'drag') ? 'sit' : mood;
   currentMood = SPRITES[effectiveMood] ? effectiveMood : 'idle';
   wrapper.classList.toggle('music-groove', currentMood === 'music' && !isWalking && !isDragging);
+  wrapper.classList.toggle('angry-state', currentMood === 'angry');
   if (currentMood === 'angry' && prevMood !== 'angry' && !gamePerfMode) {
     clearTimeout(angryShakeTimer);
-    wrapper.classList.remove('angry-shake');
+    wrapper.classList.remove('bounce', 'angry-shake');
     void wrapper.offsetWidth;
     wrapper.classList.add('angry-shake');
-    angryShakeTimer = setTimeout(() => wrapper.classList.remove('angry-shake'), 380);
+    angryShakeTimer = setTimeout(() => wrapper.classList.remove('angry-shake'), 500);
   }
   if (!isWalking) {
     sprite.src = SPRITES[currentMood];

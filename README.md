@@ -7,7 +7,7 @@
 Assistente virtual de desktop para Windows 11 feita em Tauri v2 + Rust, com animações interativas, IA híbrida e automação nativa do sistema.
 
 <p>
-  <a href="https://github.com/kiobz1x/aster-companion/releases"><img src="https://img.shields.io/badge/Versão-v1.4.0-7c3aed?style=flat-square" alt="Versão v1.4.0" /></a>
+  <a href="https://github.com/kiobz1x/aster-companion/releases"><img src="https://img.shields.io/badge/Versão-v1.4.1-7c3aed?style=flat-square" alt="Versão v1.4.1" /></a>
   <img src="https://img.shields.io/badge/Windows-11-18181b?style=flat-square&logo=windows11&logoColor=c4b5fd" alt="Windows 11" />
   <img src="https://img.shields.io/badge/Tauri-v2-18181b?style=flat-square&logo=tauri&logoColor=c4b5fd" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-18181b?style=flat-square&logo=rust&logoColor=c4b5fd" alt="Rust" />

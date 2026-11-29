@@ -332,6 +332,130 @@ fn find_steam_game_appid(query: &str) -> Option<String> {
     best.map(|(_, _, id)| id)
 }
 
+fn find_start_menu_shortcut(query: &str) -> Option<String> {
+    let q = norm_game_query(query);
+    if q.len() < 2 {
+        return None;
+    }
+    let q_words: Vec<&str> = q.split_whitespace().collect();
+    let wants_studio = q.contains("studio");
+
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let p = std::path::PathBuf::from(appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs");
+        if p.is_dir() {
+            roots.push(p);
+        }
+    }
+    let progdata = std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
+    let common = std::path::PathBuf::from(progdata)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs");
+    if common.is_dir() && !roots.contains(&common) {
+        roots.push(common);
+    }
+
+    let mut best: Option<(u8, usize, String)> = None;
+    let mut stack: Vec<(std::path::PathBuf, u8)> = roots.into_iter().map(|r| (r, 0)).collect();
+
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if depth < 3 {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            let is_lnk = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("lnk"))
+                .unwrap_or(false);
+            if !is_lnk {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let n = norm_game_query(stem);
+            if n.is_empty()
+                || n.contains("uninstall")
+                || n.contains("desinstalar")
+                || n.contains("readme")
+                || n.contains("manual")
+                || n.contains("website")
+                || n.contains("documentation")
+                || n.contains("changelog")
+            {
+                continue;
+            }
+            if !wants_studio && n.contains("roblox studio") {
+                continue;
+            }
+
+            let score = if n == q {
+                4
+            } else if n == format!("{q} player") || n == format!("{q} launcher") {
+                3
+            } else if n.starts_with(&q) {
+                2
+            } else if n.contains(&q)
+                || (!q_words.is_empty() && q_words.iter().all(|w| n.contains(w)))
+            {
+                1
+            } else {
+                0
+            };
+
+            if score > 0 {
+                let replace = match &best {
+                    None => true,
+                    Some((bs, blen, _)) => score > *bs || (score == *bs && n.len() < *blen),
+                };
+                if replace {
+                    best = Some((score, n.len(), path.to_string_lossy().to_string()));
+                }
+            }
+        }
+    }
+
+    best.map(|(_, _, p)| p)
+}
+
+fn find_roblox_player_exe() -> Option<String> {
+    let local = std::env::var("LOCALAPPDATA").ok()?;
+    let versions_dir = std::path::PathBuf::from(local).join("Roblox").join("Versions");
+    let entries = std::fs::read_dir(versions_dir).ok()?;
+    let mut best: Option<(std::time::SystemTime, String)> = None;
+    for entry in entries.flatten() {
+        let exe = entry.path().join("RobloxPlayerBeta.exe");
+        if exe.is_file() {
+            let mtime = exe
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            let replace = match &best {
+                None => true,
+                Some((bm, _)) => mtime > *bm,
+            };
+            if replace {
+                best = Some((mtime, exe.to_string_lossy().to_string()));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
     if let Some(target) = mapped {
         return shell_open(target);
     }
@@ -339,6 +463,18 @@ fn find_steam_game_appid(query: &str) -> Option<String> {
     // Tenta abrir qualquer jogo instalado na biblioteca Steam pelo nome
     if let Some(appid) = find_steam_game_appid(&name) {
         return shell_open(&format!("steam://rungameid/{appid}"));
+    }
+
+    // Tenta abrir qualquer aplicativo/jogo instalado via atalho (.lnk) do Menu Iniciar
+    if let Some(lnk_path) = find_start_menu_shortcut(&name) {
+        return shell_open(&lnk_path);
+    }
+
+    // Fallback direto para Roblox Player caso o atalho do Menu Iniciar tenha sido removido
+    if matches!(key.as_str(), "roblox" | "roblox player") {
+        if let Some(roblox_exe) = find_roblox_player_exe() {
+            return shell_open(&roblox_exe);
+        }
     }
 
     // Fallback seguro: apenas nomes simples alfanuméricos sem metacaracteres de shell
