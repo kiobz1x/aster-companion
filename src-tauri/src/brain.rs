@@ -116,7 +116,9 @@ fn strip_think_tags(input: &str) -> String {
 
 fn is_gemini_thinking_model(cfg: &AppConfig) -> bool {
     let m = cfg.cloud_model.to_lowercase();
-    (m.contains("gemini-2.5-flash") || m.contains("gemini-3.5-flash") || m.contains("gemini-3-flash"))
+    (m.contains("gemini-2.5-flash")
+        || m.contains("gemini-3.5-flash")
+        || m.contains("gemini-3-flash"))
         && !m.contains("lite")
 }
 
@@ -163,7 +165,10 @@ async fn chat_cloud_once(
     if !res.status().is_success() {
         let st = res.status();
         let body = res.text().await.unwrap_or_default();
-        return Err(format!("Cloud HTTP {st}: {}", body.chars().take(120).collect::<String>()));
+        return Err(format!(
+            "Cloud HTTP {st}: {}",
+            body.chars().take(120).collect::<String>()
+        ));
     }
 
     let body: serde_json::Value = res
@@ -205,7 +210,10 @@ async fn chat_cloud_stream(
     if !res.status().is_success() {
         let st = res.status();
         let body = res.text().await.unwrap_or_default();
-        return Err(format!("Cloud HTTP {st}: {}", body.chars().take(120).collect::<String>()));
+        return Err(format!(
+            "Cloud HTTP {st}: {}",
+            body.chars().take(120).collect::<String>()
+        ));
     }
 
     let main_win = app.get_webview_window("main");
@@ -380,7 +388,10 @@ pub async fn chat_ollama_stream(
                     .await
                     .map_err(|e2| format!("Ollama inacessível após auto-start: {e2}"))?
             } else {
-                return Err(format!("Ollama desligado ou inacessível em {}.", cfg.ollama_url));
+                return Err(format!(
+                    "Ollama desligado ou inacessível em {}.",
+                    cfg.ollama_url
+                ));
             }
         }
         Err(e) => {
@@ -617,7 +628,10 @@ pub async fn ask_ollama_vision(prompt: String, system_prompt: String) -> Result<
                     "Modelo de visão '{vision_model}' não instalado no Ollama. Rode no terminal: ollama pull {vision_model} (ou troque em Configurações -> IA)."
                 ));
             }
-            return Err(format!("Ollama Visão HTTP {status}: {}", err_txt.chars().take(120).collect::<String>()));
+            return Err(format!(
+                "Ollama Visão HTTP {status}: {}",
+                err_txt.chars().take(120).collect::<String>()
+            ));
         }
 
         let body: serde_json::Value = res
@@ -674,7 +688,10 @@ pub async fn ask_hermes(task: String) -> Result<String, String> {
     let status = res.status();
     if !status.is_success() {
         let err_body = res.text().await.unwrap_or_default();
-        return Err(format!("Hermes HTTP {status}: {}", err_body.chars().take(120).collect::<String>()));
+        return Err(format!(
+            "Hermes HTTP {status}: {}",
+            err_body.chars().take(120).collect::<String>()
+        ));
     }
 
     let body: serde_json::Value = res
@@ -854,10 +871,16 @@ pub async fn list_cloud_models() -> Result<Vec<String>, String> {
     if !res.status().is_success() {
         let st = res.status();
         let body = res.text().await.unwrap_or_default();
-        return Err(format!("HTTP {st}: {}", body.chars().take(120).collect::<String>()));
+        return Err(format!(
+            "HTTP {st}: {}",
+            body.chars().take(120).collect::<String>()
+        ));
     }
 
-    let body: serde_json::Value = res.json().await.map_err(|e| format!("Resposta inválida: {e}"))?;
+    let body: serde_json::Value = res
+        .json()
+        .await
+        .map_err(|e| format!("Resposta inválida: {e}"))?;
     let mut models: Vec<String> = body["data"]
         .as_array()
         .map(|arr| {

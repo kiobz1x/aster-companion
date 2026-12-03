@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
+};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -114,7 +116,8 @@ fn get_desktop_bounds(window: tauri::WebviewWindow) -> Result<DesktopBounds, Str
     let margin_x = (12.0 * scale) as i32;
     let margin_y = (10.0 * scale) as i32;
     let min_x = work.position.x + margin_x;
-    let max_x = (work.position.x + work.size.width as i32 - size.width as i32 - margin_x).max(min_x);
+    let max_x =
+        (work.position.x + work.size.width as i32 - size.width as i32 - margin_x).max(min_x);
     let floor_y = work.position.y + work.size.height as i32 - size.height as i32 - margin_y;
 
     Ok(DesktopBounds {
@@ -477,14 +480,23 @@ mod win_drag {
                     if len <= 0 {
                         return 1;
                     }
-                    let mut r = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+                    let mut r = Rect {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
                     if GetWindowRect(hwnd, &mut r) == 0 {
                         return 1;
                     }
                     if (r.right - r.left) < 200 || (r.bottom - r.top) < 120 {
                         return 1;
                     }
-                    if ctx.px >= r.left && ctx.px <= r.right && ctx.py >= r.top && ctx.py <= r.bottom {
+                    if ctx.px >= r.left
+                        && ctx.px <= r.right
+                        && ctx.py >= r.top
+                        && ctx.py <= r.bottom
+                    {
                         ctx.covered = true;
                         return 0;
                     }
@@ -669,7 +681,10 @@ fn find_auto_perch(window: tauri::WebviewWindow) -> Result<Option<AutoPerchTarge
             // Senta na parte direita da borda (sem tapar o X de fechar)
             let desired_center = left + ((right - left) as f64 * 0.65) as i32;
             let min_x = work.position.x + (12.0 * scale) as i32;
-            let max_x = (work.position.x + work.size.width as i32 - size.width as i32 - (12.0 * scale) as i32).max(min_x);
+            let max_x = (work.position.x + work.size.width as i32
+                - size.width as i32
+                - (12.0 * scale) as i32)
+                .max(min_x);
             let snap_x = (desired_center - (size.width as i32) / 2).clamp(min_x, max_x);
             let snap_y = top - sit_offset_px;
             return Ok(Some(AutoPerchTarget {
@@ -852,7 +867,8 @@ fn spawn_global_hotkey(app_handle: tauri::AppHandle) {
 
     #[link(name = "user32")]
     extern "system" {
-        fn RegisterHotKey(h_wnd: *mut std::ffi::c_void, id: i32, fs_modifiers: u32, vk: u32) -> i32;
+        fn RegisterHotKey(h_wnd: *mut std::ffi::c_void, id: i32, fs_modifiers: u32, vk: u32)
+            -> i32;
         fn GetMessageW(lp_msg: *mut Msg, h_wnd: *mut std::ffi::c_void, min: u32, max: u32) -> i32;
     }
 
@@ -907,17 +923,54 @@ pub fn run() {
                 "Iniciar com o Windows: OFF"
             };
             let chat_i = MenuItem::with_id(app, "chat", "Abrir Chat (Alt+A)", true, None::<&str>)?;
-            let settings_i = MenuItem::with_id(app, "settings", "Configurações & Memória", true, None::<&str>)?;
-            let chatter_i = MenuItem::with_id(app, "chatter", "Falas Espontâneas: ON", true, None::<&str>)?;
-            let roam_i = MenuItem::with_id(app, "roam", "Alternar Passeio Automático", true, None::<&str>)?;
-            let autostart_i = MenuItem::with_id(app, "autostart", autostart_label, true, None::<&str>)?;
-            let recenter_i = MenuItem::with_id(app, "recenter", "Trazer pra tela principal", true, None::<&str>)?;
-            let toggle_i = MenuItem::with_id(app, "toggle", "Mostrar / Esconder Aster", true, None::<&str>)?;
-            let top_i = MenuItem::with_id(app, "top", "Alternar Sempre no Topo", true, None::<&str>)?;
+            let settings_i = MenuItem::with_id(
+                app,
+                "settings",
+                "Configurações & Memória",
+                true,
+                None::<&str>,
+            )?;
+            let chatter_i =
+                MenuItem::with_id(app, "chatter", "Falas Espontâneas: ON", true, None::<&str>)?;
+            let roam_i = MenuItem::with_id(
+                app,
+                "roam",
+                "Alternar Passeio Automático",
+                true,
+                None::<&str>,
+            )?;
+            let autostart_i =
+                MenuItem::with_id(app, "autostart", autostart_label, true, None::<&str>)?;
+            let recenter_i = MenuItem::with_id(
+                app,
+                "recenter",
+                "Trazer pra tela principal",
+                true,
+                None::<&str>,
+            )?;
+            let toggle_i = MenuItem::with_id(
+                app,
+                "toggle",
+                "Mostrar / Esconder Aster",
+                true,
+                None::<&str>,
+            )?;
+            let top_i =
+                MenuItem::with_id(app, "top", "Alternar Sempre no Topo", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&chat_i, &settings_i, &chatter_i, &roam_i, &autostart_i, &recenter_i, &toggle_i, &top_i, &quit_i],
+                &[
+                    &chat_i,
+                    &settings_i,
+                    &chatter_i,
+                    &roam_i,
+                    &autostart_i,
+                    &recenter_i,
+                    &toggle_i,
+                    &top_i,
+                    &quit_i,
+                ],
             )?;
 
             let top_flag_menu = Arc::clone(&always_on_top_flag);
@@ -969,8 +1022,12 @@ pub fn run() {
                                 if let Ok(size) = win.outer_size() {
                                     let mx = (18.0 * scale) as i32;
                                     let my = (10.0 * scale) as i32;
-                                    let x = work.position.x + work.size.width as i32 - size.width as i32 - mx;
-                                    let y = work.position.y + work.size.height as i32 - size.height as i32 - my;
+                                    let x = work.position.x + work.size.width as i32
+                                        - size.width as i32
+                                        - mx;
+                                    let y = work.position.y + work.size.height as i32
+                                        - size.height as i32
+                                        - my;
                                     let _ = win.set_position(PhysicalPosition::new(x, y));
                                 }
                             }

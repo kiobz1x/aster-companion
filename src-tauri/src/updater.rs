@@ -24,8 +24,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-const GITHUB_LATEST_WEB_URL: &str =
-    "https://github.com/kiobz1x/aster-companion/releases/latest";
+const GITHUB_LATEST_WEB_URL: &str = "https://github.com/kiobz1x/aster-companion/releases/latest";
 const GITHUB_LATEST_URL: &str =
     "https://api.github.com/repos/kiobz1x/aster-companion/releases/latest";
 const ALLOWED_DOWNLOAD_PREFIX: &str =
@@ -237,7 +236,13 @@ pub async fn install_update(app: AppHandle, download_url: String) -> Result<Stri
                 stage_for_extract.display().to_string().replace('\'', "''"),
             );
             let mut ex_cmd = Command::new("powershell");
-            ex_cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_extract]);
+            ex_cmd.args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &ps_extract,
+            ]);
             ex_cmd.creation_flags(CREATE_NO_WINDOW);
             let ex_status = ex_cmd
                 .status()

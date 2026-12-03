@@ -237,7 +237,11 @@ impl AppConfig {
             ),
             cloud_model: get_var(&vars, "CLOUD_MODEL", "gemini-3.5-flash-lite"),
             cloud_api_key: get_var(&vars, "CLOUD_API_KEY", ""),
-            hermes_url: get_var(&vars, "HERMES_URL", "http://127.0.0.1:8642/v1/chat/completions"),
+            hermes_url: get_var(
+                &vars,
+                "HERMES_URL",
+                "http://127.0.0.1:8642/v1/chat/completions",
+            ),
             hermes_model: get_var(&vars, "HERMES_MODEL", "hermes-agent"),
             hermes_key: get_var(&vars, "HERMES_KEY", ""),
             discord_webhook_url: get_var(&vars, "DISCORD_WEBHOOK_URL", ""),
@@ -285,10 +289,22 @@ pub fn save_settings(app: tauri::AppHandle, cfg: AppConfig) -> Result<(), String
         .min(100);
     let theme_clean = {
         let t = clean_env_val(&cfg.ui_theme);
-        if t.is_empty() { "gothic".to_string() } else { t }
+        if t.is_empty() {
+            "gothic".to_string()
+        } else {
+            t
+        }
     };
-    let particles_clean = if clean_env_val(&cfg.particles_enabled) == "0" { "0" } else { "1" };
-    let lol_clean = if clean_env_val(&cfg.lol_enabled) == "0" { "0" } else { "1" };
+    let particles_clean = if clean_env_val(&cfg.particles_enabled) == "0" {
+        "0"
+    } else {
+        "1"
+    };
+    let lol_clean = if clean_env_val(&cfg.lol_enabled) == "0" {
+        "0"
+    } else {
+        "1"
+    };
     let scale_clean = clean_env_val(&cfg.sprite_scale)
         .parse::<u32>()
         .unwrap_or(100)
@@ -305,7 +321,11 @@ pub fn save_settings(app: tauri::AppHandle, cfg: AppConfig) -> Result<(), String
     };
     let personality_clean = {
         let p = clean_env_val(&cfg.personality).to_lowercase();
-        if p.is_empty() { "original".to_string() } else { p }
+        if p.is_empty() {
+            "original".to_string()
+        } else {
+            p
+        }
     };
     let personality_custom_clean = clean_env_val(&cfg.personality_custom);
     let tts_provider_clean = match clean_env_val(&cfg.tts_provider).to_lowercase().as_str() {
