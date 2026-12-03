@@ -56,7 +56,7 @@ fn read_cached_preview(path: &PathBuf, mime: &str) -> Option<String> {
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+use crate::util::CREATE_NO_WINDOW;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SkinInfo {
@@ -559,30 +559,9 @@ fn extract_zip_into_skin(zip_path: &Path, target_slug: &str) -> Result<(String, 
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("Erro criando pasta temporária: {e}"))?;
 
-    #[cfg(windows)]
-    {
-        let zip_esc = zip_path.to_string_lossy().replace('\'', "''");
-        let dst_esc = tmp_dir.to_string_lossy().replace('\'', "''");
-        let ps = format!(
-            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-            zip_esc, dst_esc
-        );
-        let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-Command", &ps]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let out = cmd
-            .output()
-            .map_err(|e| format!("Erro extraindo .zip: {e}"))?;
-        if !out.status.success() {
-            let _ = fs::remove_dir_all(&tmp_dir);
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("Falha ao extrair .zip: {}", err.trim()));
-        }
-    }
-    #[cfg(not(windows))]
-    {
+    if let Err(e) = crate::archive::extract_zip(zip_path, &tmp_dir) {
         let _ = fs::remove_dir_all(&tmp_dir);
-        return Err("Extração de .zip disponível apenas no Windows.".into());
+        return Err(format!("Falha ao extrair .zip: {e}"));
     }
 
     let Some(src_dir) = find_sprite_dir_in_extracted(&tmp_dir) else {
@@ -711,36 +690,17 @@ pub async fn skins_export_zip(skin_id: String) -> Result<String, String> {
         };
         let zip_path = out_dir.join(format!("{clean}.zip"));
 
+        crate::archive::zip_dir(&skin_dir, &zip_path)
+            .map_err(|e| format!("Falha ao gerar .zip: {e}"))?;
+
         #[cfg(windows)]
         {
-            let src_esc = skin_dir.to_string_lossy().replace('\'', "''");
-            let dst_esc = zip_path.to_string_lossy().replace('\'', "''");
-            let ps = format!(
-                "Compress-Archive -Path '{}\\*' -DestinationPath '{}' -Force",
-                src_esc, dst_esc
-            );
-            let mut cmd = Command::new("powershell");
-            cmd.args(["-NoProfile", "-Command", &ps]);
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            let out = cmd
-                .output()
-                .map_err(|e| format!("Erro criando .zip: {e}"))?;
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr);
-                return Err(format!("Falha ao gerar .zip: {}", err.trim()));
-            }
-
             let mut exp = Command::new("explorer");
             exp.arg(format!("/select,{}", zip_path.display()));
             exp.creation_flags(CREATE_NO_WINDOW);
             let _ = exp.spawn();
-
-            Ok(format!("Exportado para {}", zip_path.display()))
         }
-        #[cfg(not(windows))]
-        {
-            Err("Exportação .zip disponível apenas no Windows.".into())
-        }
+        Ok(format!("Exportado para {}", zip_path.display()))
     })
     .await
     .map_err(|e| format!("Erro na exportação: {e}"))?
