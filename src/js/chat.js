@@ -35,7 +35,7 @@ async function speakText(rawText, forceVoice = false) {
   // Em Modo Jogo Leve, exibe o texto de uma vez (1 único repaint em vez de 100+ repaints em cima do DirectX)
   if (gamePerfMode) {
     showBubble(textToShow, 0);
-    speechBubble.scrollTop = speechBubble.scrollHeight;
+    speechText.scrollTop = speechText.scrollHeight;
   } else {
     showBubble('', 0);
     let lastTalkToggle = 0;
@@ -46,8 +46,8 @@ async function speakText(rawText, forceVoice = false) {
     for (let i = 0; i < textToShow.length; i++) {
       if (mySeq !== speakSeq) return; // Interrompido por uma nova fala/comando -> aborta sem embaralhar!
       const char = textToShow[i];
-      speechText.textContent += char;
-      speechBubble.scrollTop = speechBubble.scrollHeight;
+      setBubbleText(textToShow.slice(0, i + 1));
+      speechText.scrollTop = speechText.scrollHeight;
 
       // Só anima por texto se o lip-sync do áudio real não estiver ativo e ela não estiver sentada/andando
       if (!ttsPlaying && !isSeated && !isWalking) {
@@ -283,8 +283,8 @@ async function askAster(message) {
             streamLastPaintAt = nowMs;
           } else if (nowMs - streamLastPaintAt >= paintInterval) {
             streamLastPaintAt = nowMs;
-            speechText.textContent = visible;
-            speechBubble.scrollTop = speechBubble.scrollHeight;
+            setBubbleText(visible);
+            speechText.scrollTop = speechText.scrollHeight;
           }
 
           // Pré-dispara a voz assim que a primeira frase fecha (. ! ?) durante o streaming!
@@ -344,9 +344,9 @@ async function askAster(message) {
       const cleanFinal = reply
         .replace(/\[(MOOD|OPEN_APP|CLOSE_APP|OPEN_URL|SPOTIFY_PLAY|WPP|DISCORD_DM|MEDIA|REMEMBER|DELEGATE):[^\]]+\]/gi, '')
         .trim();
-      speechText.textContent = cleanFinal || '...';
+      setBubbleText(cleanFinal || '...');
       recordBubbleMessage(cleanFinal);
-      speechBubble.scrollTop = speechBubble.scrollHeight;
+      speechText.scrollTop = speechText.scrollHeight;
       const tailToSpeak = cleanFinal.slice(spokenPrefixLen).trim();
       if (tailToSpeak) {
         enqueueVoiceChunk(tailToSpeak, streamTtsSession);

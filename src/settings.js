@@ -666,158 +666,273 @@ function renderChecklistGroup(title, items, keySet) {
   return `<div style="margin-top:8px"><div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--accent-bright);margin-bottom:5px">${title}</div><div style="display:flex;flex-direction:column;gap:4px">${rows}</div></div>`;
 }
 
+const SVG_MORE = `<svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>`;
+const SVG_CHECK_BADGE = `<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>`;
+
+// Menu "⋯" e janela de checklist: só um aberto por vez, fecham com clique fora ou Esc.
+function closeSkinMenus() {
+  document.querySelectorAll('.skin-menu.open').forEach((m) => m.classList.remove('open'));
+}
+function closeSkinDialog() {
+  document.querySelector('.skin-dialog')?.remove();
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest?.('.skin-menu, .skin-more-btn')) closeSkinMenus();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeSkinMenus();
+    closeSkinDialog();
+  }
+});
+
+function openSkinChecklist(s, keySet, walkCount) {
+  closeSkinDialog();
+  const overlay = document.createElement('div');
+  overlay.className = 'skin-dialog';
+  const box = document.createElement('div');
+  box.className = 'skin-dialog-box';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', `Checklist da skin ${s.name}`);
+
+  const head = document.createElement('div');
+  head.className = 'skin-dialog-head';
+  const title = document.createElement('strong');
+  title.textContent = `Checklist — ${s.name}`;
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'btn btn-ghost btn-sm';
+  closeBtn.type = 'button';
+  closeBtn.textContent = 'Fechar';
+  closeBtn.addEventListener('click', closeSkinDialog);
+  head.append(title, closeBtn);
+
+  const body = document.createElement('div');
+  body.className = 'skin-dialog-body';
+  // Só textos fixos e números aqui; o nome da skin entra via textContent acima.
+  body.innerHTML =
+    renderChecklistGroup('Essenciais (mínimo para ficar completa)', SKIN_ESSENTIALS, keySet) +
+    renderChecklistGroup('Expressões recomendadas', SKIN_EXPRESSIONS, keySet) +
+    renderChecklistGroup('Extras opcionais', SKIN_EXTRAS, keySet) +
+    `<div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:${walkCount === 8 ? '#e4e4e7' : '#a1a1aa'}">
+      <span style="display:inline-flex;align-items:center;gap:6px">${walkCount === 8 ? SVG_CHECK_OK : SVG_CHECK_EMPTY} Caminhada (walk ${walkCount}/8 frames)</span>
+      <span class="file-pill ${walkCount === 8 ? 'ok' : ''}">aster_walk_1..8.png</span>
+    </div>`;
+
+  box.append(head, body);
+  overlay.appendChild(box);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSkinDialog(); });
+  document.body.appendChild(overlay);
+  closeBtn.focus();
+}
+
+async function activateSkin(s) {
+  try {
+    await invoke('skins_set_active', { skinId: s.id });
+    loadedActiveSkin = s.id;
+    setStatus(`Skin "${s.name}" ativada.`);
+    loadSkins();
+  } catch (e) {
+    setStatus(`Erro ao trocar skin: ${e}`, true);
+  }
+}
+
+function skinMenuItem(label, svg, onClick, extraClass = '') {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.className = `skin-menu-item ${extraClass}`.trim();
+  item.innerHTML = `${svg}<span></span>`;
+  item.querySelector('span').textContent = label;
+  item.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick(item);
+  });
+  return item;
+}
+
+function buildSkinMenu(s, keySet, walkCount) {
+  const menu = document.createElement('div');
+  menu.className = 'skin-menu';
+  menu.setAttribute('role', 'menu');
+
+  const checklist = skinMenuItem('Checklist de sprites', SVG_LIST, () => {
+    closeSkinMenus();
+    openSkinChecklist(s, keySet, walkCount);
+  });
+
+  const importItem = skinMenuItem('Importar sprites (Beta)', SVG_UPLOAD, async (item) => {
+    closeSkinMenus();
+    item.disabled = true;
+    const addOutline = Boolean(document.getElementById('import-outline-cb')?.checked);
+    setStatus(`Processando sprites para "${s.name}"...`);
+    try {
+      const msg = await invoke('skins_import_folder', { skinId: s.id, addOutline });
+      setStatus(msg);
+      await loadSkins();
+      if (s.active) {
+        await invoke('skins_set_active', { skinId: s.id }).catch(() => {});
+      }
+    } catch (e) {
+      setStatus(`Erro na importação: ${e}`, true);
+    } finally {
+      item.disabled = false;
+    }
+  });
+
+  const exportItem = skinMenuItem('Exportar .zip', SVG_EXPORT, async (item) => {
+    closeSkinMenus();
+    item.disabled = true;
+    setStatus(`Gerando ${s.id}.zip na Área de Trabalho...`);
+    try {
+      setStatus(await invoke('skins_export_zip', { skinId: s.id }));
+    } catch (e) {
+      setStatus(`Erro ao exportar: ${e}`, true);
+    } finally {
+      item.disabled = false;
+    }
+  });
+
+  // Apagar pede um segundo clique (o menu continua aberto mostrando "Confirmar?").
+  let confirmTimer = null;
+  const deleteItem = skinMenuItem('Apagar skin', SVG_TRASH, async (item) => {
+    const label = item.querySelector('span');
+    if (!item.dataset.confirm) {
+      item.dataset.confirm = '1';
+      label.textContent = 'Clique de novo para apagar';
+      confirmTimer = setTimeout(() => {
+        delete item.dataset.confirm;
+        label.textContent = 'Apagar skin';
+      }, 3500);
+      return;
+    }
+    clearTimeout(confirmTimer);
+    item.disabled = true;
+    try {
+      const msg = await invoke('skins_delete', { skinId: s.id });
+      if (loadedActiveSkin === s.id) loadedActiveSkin = 'padrao';
+      setStatus(msg);
+      await loadSkins();
+      if (galleryBox.classList.contains('open')) loadGallery();
+    } catch (e) {
+      setStatus(`Erro ao apagar skin: ${e}`, true);
+      delete item.dataset.confirm;
+      label.textContent = 'Apagar skin';
+      item.disabled = false;
+    }
+  }, 'danger');
+
+  const sep = document.createElement('div');
+  sep.className = 'skin-menu-sep';
+  menu.append(checklist, importItem, exportItem, sep, deleteItem);
+  return menu;
+}
+
+function buildSkinCard(s) {
+  const keySet = new Set(s.present_keys || []);
+  const essCount = SKIN_ESSENTIALS.filter((it) => keySet.has(it.key) || (it.alt && keySet.has(it.alt))).length;
+  const walkCount = [1, 2, 3, 4, 5, 6, 7, 8].filter((i) => keySet.has(`walk${i}`)).length;
+  const essDone = essCount === SKIN_ESSENTIALS.length;
+
+  const card = document.createElement('div');
+  card.className = `skin-card${s.active ? ' is-active' : ''}`;
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.setAttribute('aria-label', s.active ? `${s.name} (em uso)` : `Usar a skin ${s.name}`);
+
+  // Arte grande: é o que diferencia uma skin da outra.
+  const art = document.createElement('div');
+  art.className = 'skin-art';
+  const thumbSrc = s.id === 'padrao' ? 'sprites/aster_idle.png' : (s.preview || '');
+  if (thumbSrc) {
+    const img = document.createElement('img');
+    img.src = thumbSrc;
+    img.alt = '';
+    img.loading = 'lazy';
+    art.appendChild(img);
+  } else {
+    art.innerHTML = `<div class="skin-art-empty">${SVG_SPARKLE}<span>Sem sprites ainda</span></div>`;
+  }
+  if (s.active) {
+    const badge = document.createElement('span');
+    badge.className = 'skin-badge';
+    badge.innerHTML = `${SVG_CHECK_BADGE}<span>Em uso</span>`;
+    art.appendChild(badge);
+  }
+
+  const info = document.createElement('div');
+  info.className = 'skin-info';
+  const name = document.createElement('div');
+  name.className = 'skin-name';
+  name.textContent = s.name;
+  name.title = s.name;
+  const sub = document.createElement('div');
+  sub.className = 'skin-sub';
+  if (s.id === 'padrao') {
+    sub.textContent = 'Original • completa';
+  } else {
+    const ess = document.createElement('span');
+    ess.className = essDone ? 'ok' : 'warn';
+    ess.textContent = `${essCount}/${SKIN_ESSENTIALS.length} essenciais`;
+    sub.append(ess, ` • ${walkCount ? `walk ${walkCount}/8` : `${s.sprite_count} sprites`}`);
+  }
+  info.append(name, sub);
+
+  const actions = document.createElement('div');
+  actions.className = 'skin-actions';
+  const useBtn = document.createElement('button');
+  useBtn.type = 'button';
+  if (s.active) {
+    useBtn.className = 'btn btn-ghost btn-sm';
+    useBtn.textContent = 'Em uso';
+    useBtn.disabled = true;
+  } else {
+    useBtn.className = 'btn btn-sm';
+    useBtn.textContent = 'Usar';
+    useBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      activateSkin(s);
+    });
+  }
+  actions.appendChild(useBtn);
+
+  if (s.id !== 'padrao') {
+    const menu = buildSkinMenu(s, keySet, walkCount);
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'btn btn-ghost btn-sm skin-more-btn';
+    moreBtn.title = 'Mais opções';
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.innerHTML = SVG_MORE;
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const wasOpen = menu.classList.contains('open');
+      closeSkinMenus();
+      menu.classList.toggle('open', !wasOpen);
+    });
+    actions.append(moreBtn, menu);
+  }
+
+  // Clicar em qualquer parte do card (fora dos botões) também ativa.
+  const activateFromCard = () => { if (!s.active) activateSkin(s); };
+  card.addEventListener('click', (e) => {
+    if (!e.target.closest('button, .skin-menu')) activateFromCard();
+  });
+  card.addEventListener('keydown', (e) => {
+    if (e.target === card && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      activateFromCard();
+    }
+  });
+
+  card.append(art, info, actions);
+  return card;
+}
+
 async function loadSkins() {
   try {
     const skins = (await invoke('skins_list')) || [];
     installedSkinIds = new Set(skins.map((x) => String(x.id || '').toLowerCase()));
-    skinsList.innerHTML = '';
-    skins.forEach((s) => {
-      const keySet = new Set(s.present_keys || []);
-      const essCount = SKIN_ESSENTIALS.filter((it) => keySet.has(it.key) || (it.alt && keySet.has(it.alt))).length;
-      const walkCount = [1,2,3,4,5,6,7,8].filter((i) => keySet.has(`walk${i}`)).length;
-      const essDone = essCount === SKIN_ESSENTIALS.length;
-
-      const card = document.createElement('div');
-      card.className = `skin-card ${s.active ? 'is-active' : ''}`;
-
-      const top = document.createElement('div');
-      top.className = 'skin-top';
-
-      const thumbSrc = s.id === 'padrao' ? 'sprites/aster_idle.png' : (s.preview || '');
-      const thumbHtml = thumbSrc
-        ? `<div class="skin-thumb"><img src="${escHtml(thumbSrc)}" alt="${escHtml(s.name)}" /></div>`
-        : `<div class="skin-thumb" style="align-items:center">${SVG_SPARKLE}</div>`;
-
-      const statusColor = essDone ? '#34d399' : '#fbbf24';
-      const statusText = s.id === 'padrao'
-        ? 'Visual original completo • 20 sprites'
-        : `<span style="color:${statusColor};font-weight:600">${essCount}/${SKIN_ESSENTIALS.length} essenciais</span> • ${s.sprite_count} sprites${walkCount ? ` • walk ${walkCount}/8` : ''}`;
-
-      const meta = document.createElement('div');
-      meta.className = 'skin-meta';
-      meta.innerHTML = `${thumbHtml}<div style="min-width:0"><div class="skin-name">${escHtml(s.name)}</div><div class="skin-sub">${statusText}</div></div>`;
-
-      const useBtn = document.createElement('button');
-      if (s.active) {
-        useBtn.className = 'btn btn-ghost btn-sm';
-        useBtn.textContent = 'Ativa';
-        useBtn.disabled = true;
-      } else {
-        useBtn.className = 'btn btn-sm';
-        useBtn.textContent = 'Usar Skin';
-        useBtn.addEventListener('click', async () => {
-          try {
-            await invoke('skins_set_active', { skinId: s.id });
-            loadedActiveSkin = s.id;
-            setStatus(`Skin "${s.name}" ativada.`);
-            loadSkins();
-          } catch (e) {
-            setStatus(`Erro ao trocar skin: ${e}`, true);
-          }
-        });
-      }
-
-      top.append(meta, useBtn);
-      card.appendChild(top);
-
-      if (s.id !== 'padrao') {
-        const footer = document.createElement('div');
-        footer.className = 'skin-footer';
-
-        const checkBtn = document.createElement('button');
-        checkBtn.className = 'btn btn-ghost btn-sm';
-        checkBtn.innerHTML = `${SVG_LIST}<span>Checklist</span>`;
-
-        const importBtn = document.createElement('button');
-        importBtn.className = 'btn btn-ghost btn-sm';
-        importBtn.innerHTML = `${SVG_UPLOAD}<span>Importar (Beta)</span>`;
-
-        const checklistEl = document.createElement('div');
-        checklistEl.className = 'skin-checklist';
-        checklistEl.innerHTML =
-          renderChecklistGroup('Essenciais (mínimo para ficar completa)', SKIN_ESSENTIALS, keySet) +
-          renderChecklistGroup('Expressões recomendadas', SKIN_EXPRESSIONS, keySet) +
-          renderChecklistGroup('Extras opcionais', SKIN_EXTRAS, keySet) +
-          `<div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:${walkCount === 8 ? '#e4e4e7' : '#a1a1aa'}">
-            <span style="display:inline-flex;align-items:center;gap:6px">${walkCount === 8 ? SVG_CHECK_OK : SVG_CHECK_EMPTY} Caminhada (walk ${walkCount}/8 frames)</span>
-            <span class="file-pill ${walkCount === 8 ? 'ok' : ''}">aster_walk_1..8.png</span>
-          </div>`;
-
-        checkBtn.addEventListener('click', () => {
-          checklistEl.style.display = checklistEl.style.display === 'block' ? 'none' : 'block';
-        });
-
-        importBtn.addEventListener('click', async () => {
-          importBtn.disabled = true;
-          const addOutline = Boolean(document.getElementById('import-outline-cb')?.checked);
-          setStatus(`Processando sprites para "${s.name}"...`);
-          try {
-            const msg = await invoke('skins_import_folder', { skinId: s.id, addOutline });
-            setStatus(msg);
-            await loadSkins();
-            if (s.active) {
-              await invoke('skins_set_active', { skinId: s.id }).catch(() => {});
-            }
-          } catch (e) {
-            setStatus(`Erro na importação: ${e}`, true);
-          } finally {
-            importBtn.disabled = false;
-          }
-        });
-
-        const exportBtn = document.createElement('button');
-        exportBtn.className = 'btn btn-ghost btn-sm';
-        exportBtn.innerHTML = `${SVG_EXPORT}<span>Exportar .zip</span>`;
-        exportBtn.addEventListener('click', async () => {
-          exportBtn.disabled = true;
-          setStatus(`Gerando ${s.id}.zip na Área de Trabalho...`);
-          try {
-            const msg = await invoke('skins_export_zip', { skinId: s.id });
-            setStatus(msg);
-          } catch (e) {
-            setStatus(`Erro ao exportar: ${e}`, true);
-          } finally {
-            exportBtn.disabled = false;
-          }
-        });
-
-        const deleteBtn = document.createElement('button');
-        deleteBtn.className = 'btn btn-danger';
-        deleteBtn.style.marginLeft = 'auto';
-        deleteBtn.innerHTML = `${SVG_TRASH}<span>Apagar</span>`;
-        let confirmTimer = null;
-        deleteBtn.addEventListener('click', async () => {
-          if (!deleteBtn.dataset.confirm) {
-            deleteBtn.dataset.confirm = '1';
-            deleteBtn.innerHTML = `${SVG_TRASH}<span>Confirmar?</span>`;
-            confirmTimer = setTimeout(() => {
-              delete deleteBtn.dataset.confirm;
-              deleteBtn.innerHTML = `${SVG_TRASH}<span>Apagar</span>`;
-            }, 3500);
-            return;
-          }
-          if (confirmTimer) clearTimeout(confirmTimer);
-          deleteBtn.disabled = true;
-          try {
-            const msg = await invoke('skins_delete', { skinId: s.id });
-            if (loadedActiveSkin === s.id) loadedActiveSkin = 'padrao';
-            setStatus(msg);
-            await loadSkins();
-            if (galleryBox.classList.contains('open')) loadGallery();
-          } catch (e) {
-            setStatus(`Erro ao apagar skin: ${e}`, true);
-            delete deleteBtn.dataset.confirm;
-            deleteBtn.innerHTML = `${SVG_TRASH}<span>Apagar</span>`;
-            deleteBtn.disabled = false;
-          }
-        });
-
-        footer.append(checkBtn, importBtn, exportBtn, deleteBtn);
-        card.append(footer, checklistEl);
-      }
-
-      skinsList.appendChild(card);
-    });
+    closeSkinDialog();
+    skinsList.replaceChildren(...skins.map(buildSkinCard));
   } catch (e) {
     setStatus(`Erro lendo skins: ${e}`, true);
   }
