@@ -53,9 +53,9 @@ pub(crate) fn open_settings_window_inner(app: &tauri::AppHandle) {
     }
     let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Aster • Configurações")
-        .inner_size(760.0, 600.0)
+        .inner_size(900.0, 680.0)
         .resizable(true)
-        .min_inner_size(700.0, 540.0)
+        .min_inner_size(760.0, 580.0)
         .additional_browser_args("--autoplay-policy=no-user-gesture-required")
         .center()
         .build();

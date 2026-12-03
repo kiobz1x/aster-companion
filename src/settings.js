@@ -80,6 +80,10 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
     document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
     const needsSave = btn.dataset.tab === 'cerebro' || btn.dataset.tab === 'voz' || btn.dataset.tab === 'integracoes' || hasUnsavedChanges;
     saveBtn.style.display = needsSave ? 'inline-flex' : 'none';
+    // Sem botão Salvar, avisa que a aba grava sozinha (antes parecia que o botão tinha sumido).
+    if (!hasUnsavedChanges) {
+      setStatus(needsSave ? 'Salvo localmente no .env' : '✓ Nesta aba as mudanças são salvas na hora.');
+    }
     if (btn.dataset.tab === 'visual') { loadSkins(); renderThemes(); }
     if (btn.dataset.tab === 'memoria') { loadMemories(); loadDocs(); loadTasks(); }
   });
@@ -501,10 +505,7 @@ async function loadMemories() {
       row.className = 'mem-item';
       const span = document.createElement('span');
       span.textContent = `${idx + 1}. ${fact}`;
-      const del = document.createElement('button');
-      del.className = 'btn btn-danger';
-      del.textContent = 'Apagar';
-      del.addEventListener('click', async () => {
+      const del = makeTrashButton('Apagar este fato', async () => {
         await invoke('memory_remove', { query: String(idx + 1) });
         await invoke('notify_memories_updated').catch(() => {});
         loadMemories();
@@ -586,10 +587,7 @@ async function loadTasks() {
         span.style.color = '#71717a';
       }
       left.append(cb, span);
-      const del = document.createElement('button');
-      del.className = 'btn btn-danger';
-      del.textContent = 'Apagar';
-      del.addEventListener('click', async () => {
+      const del = makeTrashButton('Apagar esta tarefa', async () => {
         await invoke('tasks_remove', { query: String(t.id) });
         loadTasks();
       });
@@ -643,6 +641,25 @@ const SVG_LIST = `<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M9 6h11M9
 const SVG_UPLOAD = `<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>`;
 const SVG_EXPORT = `<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>`;
 const SVG_TRASH = `<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
+
+// Botão de lixeira discreto para listas (Memória, Tarefas): aparece forte ao passar o mouse.
+function makeTrashButton(label, onClick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'icon-del';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.innerHTML = SVG_TRASH;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      await onClick();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  return btn;
+}
 
 let installedSkinIds = new Set();
 
@@ -1277,3 +1294,6 @@ loadSkins();
 refreshHealth();
 requestRemindersList();
 checkForUpdates(false);
+
+// Listas de seleção no tema do app (o <select> original continua sendo a fonte da verdade).
+AsterSelect.enhanceAll();

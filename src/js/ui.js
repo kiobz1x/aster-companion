@@ -90,86 +90,172 @@ async function openCtxMenu(clientX, clientY) {
     skins = (await invoke?.('skins_list')) || [];
   } catch (_) {}
 
-  ctxMenu.innerHTML = '';
-  const addItem = (label, badge, onClick) => {
+  ctxMenu.replaceChildren();
+  const svgIcon = (paths) =>
+    `<svg class="ctx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const ICONS = {
+    power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+    sit: '<path d="M7 18v-6a5 5 0 1 1 10 0v6"/><path d="M5 21a1 1 0 0 0 1-1v-1a2 2 0 0 0-4 0v1a1 1 0 0 0 1 1z"/><path d="M21 21a1 1 0 0 0 1-1v-1a2 2 0 0 0-4 0v1a1 1 0 0 0 1 1z"/><path d="M5 18h14"/>',
+    down: '<path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/>',
+    walk: '<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/>',
+    chat: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+    shirt: '<path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/>',
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    chevron: '<path d="m9 18 6-6-6-6"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+  };
+
+  // Item: ícone à esquerda, texto, e à direita um interruptor, um texto ou uma seta.
+  const makeItem = ({ icon, label, trailing, onClick, keepOpen = false, className = '' }) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'ctx-item';
-    const sp1 = document.createElement('span');
-    sp1.textContent = label;
-    btn.appendChild(sp1);
-    if (badge) {
-      const sp2 = document.createElement('span');
-      sp2.className = 'ctx-badge';
-      sp2.textContent = badge;
-      btn.appendChild(sp2);
-    }
+    btn.className = `ctx-item ${className}`.trim();
+    if (icon) btn.insertAdjacentHTML('beforeend', svgIcon(ICONS[icon]));
+    const text = document.createElement('span');
+    text.className = 'ctx-text';
+    text.textContent = label;
+    btn.appendChild(text);
+    if (trailing) btn.appendChild(trailing);
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      closeCtxMenu();
-      onClick();
+      if (!keepOpen) closeCtxMenu();
+      onClick(btn);
     });
     ctxMenu.appendChild(btn);
+    return btn;
+  };
+  const badge = (txt) => {
+    const el = document.createElement('span');
+    el.className = 'ctx-badge';
+    el.textContent = txt;
+    return el;
+  };
+  const toggle = (on) => {
+    const el = document.createElement('span');
+    el.className = `ctx-switch${on ? ' on' : ''}`;
+    el.setAttribute('aria-hidden', 'true');
+    return el;
+  };
+  const separator = () => {
+    const sep = document.createElement('div');
+    sep.className = 'ctx-sep';
+    ctxMenu.appendChild(sep);
+  };
+  // Liga/desliga: o interruptor anima primeiro e o menu fecha logo depois.
+  const toggleItem = (icon, label, isOn, flip) => {
+    const sw = toggle(isOn);
+    const item = makeItem({
+      icon,
+      label,
+      trailing: sw,
+      keepOpen: true,
+      onClick: () => {
+        const nowOn = flip();
+        sw.classList.toggle('on', nowOn);
+        item.setAttribute('aria-checked', String(nowOn));
+        setTimeout(closeCtxMenu, 220);
+      },
+    });
+    item.setAttribute('role', 'menuitemcheckbox');
+    item.setAttribute('aria-checked', String(isOn));
   };
 
   if (scheduledShutdownAt > Date.now() + 1000) {
     const remStr = formatRemainingMs(scheduledShutdownAt - Date.now());
-    addItem(`Desligar PC (${remStr})`, 'Cancelar', async () => {
-      await invoke('cancel_shutdown').catch(() => {});
-      scheduledShutdownAt = 0;
-      broadcastReminders();
-      showBubble('Desligamento agendado cancelado.', 3500);
+    makeItem({
+      icon: 'power',
+      label: `Desligar PC (${remStr})`,
+      trailing: badge('Cancelar'),
+      className: 'danger',
+      onClick: async () => {
+        await invoke('cancel_shutdown').catch(() => {});
+        scheduledShutdownAt = 0;
+        broadcastReminders();
+        showBubble('Desligamento agendado cancelado.', 3500);
+      },
     });
-    const sepShut = document.createElement('div');
-    sepShut.className = 'ctx-sep';
-    ctxMenu.appendChild(sepShut);
+    separator();
   }
 
-  addItem(perchedHwnd !== null || currentMood === 'sit' ? 'Descer pra barra' : 'Sentar na janela', '', () => {
-    if (perchedHwnd !== null || currentMood === 'sit') returnToTaskbar();
-    else tryAutoPerchOnWindow().then((ok) => { if (!ok) setMood('sit'); });
+  const seated = perchedHwnd !== null || currentMood === 'sit';
+  makeItem({
+    icon: seated ? 'down' : 'sit',
+    label: seated ? 'Descer pra barra' : 'Sentar na janela',
+    onClick: () => {
+      if (seated) returnToTaskbar();
+      else tryAutoPerchOnWindow().then((ok) => { if (!ok) setMood('sit'); });
+    },
   });
-  addItem('Passeio automático', roamingEnabled ? 'ON' : 'OFF', () => {
+  toggleItem('walk', 'Passeio automático', roamingEnabled, () => {
     roamingEnabled = !roamingEnabled;
     if (!roamingEnabled) stopWalking(true);
     else scheduleNextRoam(3500);
     showBubble(roamingEnabled ? 'Passeio automático ligado.' : 'Passeio pausado.', 3200);
+    return roamingEnabled;
   });
-  addItem('Falas espontâneas', spontaneousEnabled ? 'ON' : 'OFF', () => {
+  toggleItem('chat', 'Falas espontâneas', spontaneousEnabled, () => {
     spontaneousEnabled = !spontaneousEnabled;
     if (spontaneousEnabled) scheduleNextChatter();
     showBubble(spontaneousEnabled ? 'Falas espontâneas ligadas.' : 'Modo silencioso ligado.', 3200);
+    return spontaneousEnabled;
   });
 
   if (skins.length > 0) {
-    const sep = document.createElement('div');
-    sep.className = 'ctx-sep';
-    ctxMenu.appendChild(sep);
-
-    const toggleSkinsBtn = document.createElement('button');
-    toggleSkinsBtn.type = 'button';
-    toggleSkinsBtn.className = 'ctx-item';
-    const spLbl = document.createElement('span');
-    spLbl.textContent = `Skins (${skins.length})`;
-    const spArrow = document.createElement('span');
-    spArrow.className = 'ctx-badge';
-    spArrow.textContent = '▸';
-    toggleSkinsBtn.append(spLbl, spArrow);
+    separator();
+    const arrow = document.createElement('span');
+    arrow.className = 'ctx-chevron';
+    arrow.innerHTML = svgIcon(ICONS.chevron);
+    const countBadge = badge(String(skins.length));
+    const trailing = document.createElement('span');
+    trailing.className = 'ctx-trailing';
+    trailing.append(countBadge, arrow);
 
     const listWrap = document.createElement('div');
     listWrap.className = 'ctx-skins';
+    const toggleSkinsBtn = makeItem({
+      icon: 'shirt',
+      label: 'Skins',
+      trailing,
+      keepOpen: true,
+      onClick: () => {
+        const opening = !listWrap.classList.contains('open');
+        listWrap.classList.toggle('open', opening);
+        toggleSkinsBtn.classList.toggle('expanded', opening);
+        toggleSkinsBtn.setAttribute('aria-expanded', String(opening));
+        // Reposiciona caso o menu passe da borda inferior ao expandir
+        const mh = ctxMenu.offsetHeight || 240;
+        const curTop = parseInt(ctxMenu.style.top, 10) || 8;
+        if (curTop + mh > window.innerHeight - 8) {
+          ctxMenu.style.top = `${Math.max(8, window.innerHeight - mh - 8)}px`;
+        }
+        syncHitRects();
+      },
+    });
+    toggleSkinsBtn.setAttribute('aria-expanded', 'false');
+
     skins.forEach((s) => {
+      const active = s.active || s.id === currentSkinId;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ctx-item';
-      const sp1 = document.createElement('span');
-      sp1.textContent = s.name;
-      btn.appendChild(sp1);
-      if (s.active || s.id === currentSkinId) {
-        const sp2 = document.createElement('span');
-        sp2.className = 'ctx-badge';
-        sp2.textContent = '✓';
-        btn.appendChild(sp2);
+      btn.className = `ctx-item ctx-skin${active ? ' active' : ''}`;
+      const thumb = document.createElement('span');
+      thumb.className = 'ctx-thumb';
+      const src = s.id === 'padrao' ? 'sprites/aster_idle.png' : (s.preview || '');
+      if (src) {
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = '';
+        thumb.appendChild(img);
+      }
+      const name = document.createElement('span');
+      name.className = 'ctx-text';
+      name.textContent = s.name;
+      btn.append(thumb, name);
+      if (active) {
+        const ok = document.createElement('span');
+        ok.className = 'ctx-check';
+        ok.innerHTML = svgIcon(ICONS.check);
+        btn.appendChild(ok);
       }
       btn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
@@ -181,28 +267,11 @@ async function openCtxMenu(clientX, clientY) {
       });
       listWrap.appendChild(btn);
     });
-
-    toggleSkinsBtn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      const opening = !listWrap.classList.contains('open');
-      listWrap.classList.toggle('open', opening);
-      spArrow.textContent = opening ? '▾' : '▸';
-      // Reposiciona caso o menu passe da borda inferior ao expandir
-      const mh = ctxMenu.offsetHeight || 240;
-      const curTop = parseInt(ctxMenu.style.top, 10) || 8;
-      if (curTop + mh > window.innerHeight - 8) {
-        ctxMenu.style.top = `${Math.max(8, window.innerHeight - mh - 8)}px`;
-      }
-      syncHitRects();
-    });
-
-    ctxMenu.append(toggleSkinsBtn, listWrap);
+    ctxMenu.appendChild(listWrap);
   }
 
-  const sep2 = document.createElement('div');
-  sep2.className = 'ctx-sep';
-  ctxMenu.appendChild(sep2);
-  addItem('Configurações...', '', () => invoke?.('open_settings')?.catch(() => {}));
+  separator();
+  makeItem({ icon: 'gear', label: 'Configurações...', onClick: () => invoke?.('open_settings')?.catch(() => {}) });
 
   ctxMenu.classList.add('open');
   const mw = ctxMenu.offsetWidth || 185;
