@@ -12,6 +12,7 @@ Assistente virtual de desktop para Windows 11 feita em Tauri v2 + Rust, com anim
   <img src="https://img.shields.io/badge/Tauri-v2-18181b?style=flat-square&logo=tauri&logoColor=c4b5fd" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-18181b?style=flat-square&logo=rust&logoColor=c4b5fd" alt="Rust" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licença-MIT-7c3aed?style=flat-square" alt="Licença MIT" /></a>
+  <a href="https://github.com/kiobz1x/aster-companion/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kiobz1x/aster-companion/ci.yml?branch=main&style=flat-square&label=Testes" alt="Testes" /></a>
 </p>
 
 <p>
@@ -30,6 +31,8 @@ Assistente virtual de desktop para Windows 11 feita em Tauri v2 + Rust, com anim
 ---
 
 ## Instalação Rápida
+
+**Requisitos:** Windows 11 (64 bits). O [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), que o app usa para desenhar a interface, já vem instalado no Windows 11. Para a IA, uma chave grátis da Groq ou do Gemini, ou o Ollama instalado no PC.
 
 > [!IMPORTANT]
 > Em [Releases](https://github.com/kiobz1x/aster-companion/releases), baixe apenas o pacote **`Aster-Companion-v*-win64.zip`** (não é necessário baixar o *Source code*).
@@ -69,11 +72,11 @@ Para consultar todos os atalhos, comandos slash e frases naturais, acesse o [Gui
 
 | Área | Recursos principais |
 | :--- | :--- |
-| **Desktop Companion** | Overlay transparente com *click-through*, atalhos globais `Alt + A` (chat) e `Alt + V` (voz direta), menu de clique direito, mini-histórico com copiar no balão, caminhada em 8 frames (ou pulinho Shimeji automático), **Poeira Estelar**, física de pêndulo com gravidade suave, acompanhamento X/Y ao sentar em janelas, resgate para o monitor principal na bandeja e opção de auto-esconder em tela cheia. |
+| **Desktop Companion** | Overlay transparente com *click-through*, atalhos globais `Alt + A` (chat) e `Alt + V` (voz direta), menu de clique direito com ícones, balão de fala com **markdown** (negrito, listas, código e links) e mini-histórico com copiar, caminhada em 8 frames (ou pulinho Shimeji automático), **Poeira Estelar**, física de pêndulo com gravidade suave, acompanhamento X/Y ao sentar em janelas, resgate para o monitor principal na bandeja e opção de auto-esconder em tela cheia. |
 | **IA Híbrida & Personalidade** | Alterna entre **Ollama local** e **API na Nuvem** (Groq, Gemini, OpenRouter, OpenAI) com streaming, visão de tela (`/ver`), seletor de personalidade (*Aster Original*, *Calma*, *Zueira*, *Estrategista*, *Gentil* + instrução extra), memória persistente (`memory.json`), busca em arquivos locais (`docs/`) e delegação opcional para o **Hermes**. |
-| **Voz (Fala & Microfone)** | **Voz Neural Grátis PT-BR** nativa de fábrica (sem conta nem chave) ou **Fish Audio** para maior expressividade, com controle de volume e lip-sync. Microfone nativo via **Groq Whisper** (sem Python) ou offline via `faster-whisper`. |
-| **Skins & Temas** | **Galeria Online integrada** (instalação com 1 clique sob demanda), importar/exportar `.zip`, suporte a `.png`/`.webp`/`.gif`, Skin Natalina inclusa, site comunitário em [kiobz1x.github.io/aster-skins](https://kiobz1x.github.io/aster-skins/), **7 temas prontos** (com 7 preset de cores*), **2 seletores de cor** (Destaque + Fundo), escala (`75%`–`130%`) e partículas sutis por estado. |
-| **Automação, Rotina & Jogos** | Abre e fecha apps, lança jogos da Steam pelo nome, controla mídia e volume via Win32, envia mensagens no WhatsApp e Discord, consulta **clima ao vivo grátis** (Open-Meteo), gerencia **lista de tarefas (To-Do)**, acompanha **League of Legends** ao vivo com **Modo Jogo Leve**, detecta players dedicados de música (SMTC) e traz painel de **Timers & Energia** (Pomodoro, lembretes com voz, `/foco` e desligamento agendado do PC). |
+| **Voz (Fala & Microfone)** | **Voz Neural Grátis PT-BR** nativa de fábrica (sem conta nem chave) ou **Fish Audio** para maior expressividade, com controle de volume, lip-sync e **ondinha de voz** que reage ao volume. Microfone nativo via **Groq Whisper** (sem Python) ou offline via `faster-whisper`. |
+| **Skins & Temas** | **Galeria Online integrada** (instalação com 1 clique sob demanda), skins em grade com prévia grande, importar/exportar `.zip`, suporte a `.png`/`.webp`/`.gif`, Skin Natalina inclusa, site comunitário em [kiobz1x.github.io/aster-skins](https://kiobz1x.github.io/aster-skins/), **7 temas prontos**, **2 seletores de cor** (Destaque + Fundo), escala (`75%`–`130%`) e partículas sutis por estado. |
+| **Automação, Rotina & Jogos** | Abre e fecha apps, lança jogos da Steam pelo nome, controla mídia e volume via Win32, envia mensagens no WhatsApp e Discord (sempre com sua confirmação), consulta **clima ao vivo grátis** (Open-Meteo), gerencia **lista de tarefas (To-Do)**, acompanha **League of Legends** ao vivo com **Modo Jogo Leve**, detecta players dedicados de música (SMTC) e traz painel de **Timers & Energia** (Pomodoro, lembretes com voz, `/foco` e desligamento agendado do PC). |
 | **Auto-atualizador** | Notifica quando há nova versão no GitHub e atualiza com 1 clique, preservando `.env`, `memory.json`, `docs/` e suas skins próprias. |
 
 O histórico completo de versões está disponível em [CHANGELOG.md](CHANGELOG.md).
@@ -86,8 +89,8 @@ O histórico completo de versões está disponível em [CHANGELOG.md](CHANGELOG.
 <summary><strong>Stack, Compilação Local e Estrutura do Projeto</strong></summary>
 
 ### Stack
-- **Backend & Desktop:** Rust, [Tauri v2](https://v2.tauri.app/), Win32 e WinRT (`user32`, `shell32`, `dwmapi`, `Windows.Media.Control`)
-- **Frontend:** HTML5, CSS3 e JavaScript puro (WebView2 nativo do Windows 11)
+- **Backend & Desktop:** Rust, [Tauri v2](https://v2.tauri.app/), Win32 e WinRT pelo crate oficial [`windows`](https://crates.io/crates/windows) (`user32`, `shell32`, `dwmapi`, `Windows.Media.Control`)
+- **Frontend:** HTML5, CSS3 e JavaScript puro em scripts clássicos (WebView2 nativo do Windows 11), com CSP ativa e fonte Inter embutida
 - **Voz:** WebView2 Neural Speech (PT-BR grátis) / Fish Audio API (TTS) + Groq Whisper / `faster-whisper` (STT)
 - **IA:** [Ollama](https://ollama.com/) (local) + APIs OpenAI-compatible na Nuvem (Groq, Gemini, OpenRouter, OpenAI) + Hermes (opcional)
 
@@ -101,26 +104,71 @@ npm run dev       # modo desenvolvimento
 npm run build:exe # compila Aster.exe na raiz
 ```
 
+### Testes
+
+```powershell
+npm test          # todos os testes (JS + Rust)
+npm run test:js   # só o frontend (node --test tests/)
+npm run test:rust # só o backend (cargo test)
+```
+
+O [CI](.github/workflows/ci.yml) roda os testes, o `cargo fmt` e o `clippy` no Windows a cada push. Alguns testes de Rust mexem no sistema de verdade (registro, janelas, zips grandes) e ficam marcados com `#[ignore]`. Para rodar um deles, use `cargo test -- --ignored <nome>` (o comentário de cada teste diz o que ele precisa).
+
+### Gerar uma release
+
+1. Suba a versão em `package.json`, `src-tauri/Cargo.toml` e `src-tauri/tauri.conf.json` e mova as notas de **[Não lançado]** no [CHANGELOG](CHANGELOG.md) para a versão nova.
+2. Rode `npm run build:exe` e depois `.\pack_release.ps1`, que gera o `Aster-Companion-v<versão>-win64.zip`.
+3. Crie a release `v<versão>` no GitHub e anexe só esse `.zip`. O auto-atualizador baixa o arquivo por esse nome.
+
 ### Estrutura do repositório
 
 ```text
 Aster-Companion/
-├── src/                  # Frontend WebView2 (index.html, app.js, settings.html, themes.js, sprites/)
-├── skins/                # Skins customizáveis ao vivo (ex: skins/natalina/)
+├── src/                     # Frontend WebView2
+│   ├── index.html / .css    # A Aster na tela (sprite, balão, chat, microfone)
+│   ├── settings.html / .css / .js  # Janela de Configurações
+│   ├── themes.js            # Temas e cores
+│   ├── js/                  # Scripts da Aster, carregados em ordem pelo index.html
+│   │   ├── core.js          # Estado global, skins e humores
+│   │   ├── ui.js            # Balão de fala, menu de clique direito, click-through e auto-hide
+│   │   ├── chat.js          # Envio para a IA, comandos locais e streaming no balão
+│   │   ├── markdown.js      # Markdown do balão (monta o DOM sem innerHTML)
+│   │   ├── voice.js         # Microfone (Whisper), TTS e lip-sync
+│   │   ├── voice-fx.js      # Ondinha de voz
+│   │   ├── wake-word.js     # Palavra de ativação "Aster"
+│   │   ├── movement.js      # Arrastar, caminhar e animações
+│   │   ├── actions.js / pending-actions.js  # Ações pedidas pela IA e confirmação de envios
+│   │   ├── reminders.js     # Lembretes, timers e Pomodoro
+│   │   ├── chatter.js / personality.js / headpat.js  # Falas espontâneas, personalidade e carinho
+│   │   ├── select.js        # Listas de seleção no tema escuro (Configurações)
+│   │   └── main.js          # Eventos e inicialização
+│   ├── fonts/               # Fonte Inter embutida (licença OFL)
+│   └── sprites/             # Sprites da skin padrão
+├── skins/                   # Skins customizáveis ao vivo (ex: skins/natalina/)
 ├── src-tauri/
 │   ├── src/
-│   │   ├── lib.rs        # Janela, click-through, System Tray, hotkeys, drag físico e perch X/Y + Z-order
-│   │   ├── actions.rs    # Win32 mídia, abrir/fechar apps, jogos Steam, shutdown agendado, Spotify, WhatsApp e Discord
-│   │   ├── brain.rs      # IA híbrida (Ollama + Cloud), streaming, visão, listar modelos, health check e Hermes
-│   │   ├── config.rs     # Leitura, cache em RAM e gravação segura do .env
-│   │   ├── media.rs      # Detecção nativa de música no Windows (SMTC / WinRT)
-│   │   ├── memory.rs     # Memória persistente e lista de tarefas (memory.json)
-│   │   ├── docs.rs       # Busca assíncrona em documentos locais (RAG com stemming PT-BR)
-│   │   ├── games.rs      # Modo Jogo (API ao vivo do LoL + detecção de jogos) e clima ao vivo (Open-Meteo)
-│   │   ├── skins.rs      # Galeria Online sob demanda, importar/exportar .zip, apagar, cache e troca ao vivo
-│   │   ├── updater.rs    # Verificação de versão no GitHub e auto-atualizador de 1 clique
-│   │   └── voice.rs      # Groq Whisper, faster-whisper, Voz Neural PT-BR e Fish Audio
-│   └── tauri.conf.json
+│   │   ├── lib.rs           # Ponto de entrada: registra módulos, estado e comandos
+│   │   ├── desktop.rs       # Posição na tela, arrastar com física e sentar em janelas (perch)
+│   │   ├── click_through.rs # Deixa o clique passar pelas áreas transparentes
+│   │   ├── tray.rs          # Ícone e menu da bandeja
+│   │   ├── hotkeys.rs       # Atalhos globais Alt+A e Alt+V
+│   │   ├── autostart.rs     # Iniciar com o Windows (registro HKCU)
+│   │   ├── config/          # .env tipado: leitura, cache em RAM e gravação segura
+│   │   ├── brain.rs         # IA híbrida (Ollama + Nuvem), streaming, visão e Hermes
+│   │   ├── actions.rs       # Mídia, abrir/fechar apps, desligamento, WhatsApp e Discord
+│   │   ├── launcher.rs      # Acha apps e jogos instalados (Steam e Menu Iniciar)
+│   │   ├── media.rs         # Música tocando no Windows (SMTC / WinRT)
+│   │   ├── memory.rs        # Memória persistente e tarefas (memory.json)
+│   │   ├── docs.rs          # Busca em documentos locais (RAG com stemming PT-BR)
+│   │   ├── games.rs         # Modo Jogo (LoL ao vivo + detecção de jogos) e clima (Open-Meteo)
+│   │   ├── skins.rs         # Galeria Online, importar/exportar .zip e troca ao vivo
+│   │   ├── archive.rs       # Zip seguro (usado pelo updater e pelas skins)
+│   │   ├── updater.rs       # Auto-atualizador pelo GitHub Releases
+│   │   ├── voice.rs         # Groq Whisper, faster-whisper, Voz Neural PT-BR e Fish Audio
+│   │   └── util.rs          # Utilitários compartilhados
+│   └── tauri.conf.json      # Janela, CSP e versão
+├── tests/                   # Testes do frontend (node --test)
+├── .github/workflows/ci.yml # CI: testes, fmt e clippy no Windows
 ├── Instalar_Extras.bat   # Assistente de 1 clique (atalho, microfone offline, importador)
 ├── pack_release.ps1      # Empacotador automático da Release (.zip)
 ├── processar_skin.py     # Processador de skins (Chroma-Key, rembg, recorte de grade e walk MP4)
@@ -140,6 +188,8 @@ Aster-Companion/
 
 - A Aster Companion não coleta telemetria, analytics nem envia dados para servidores próprios.
 - Todas as chaves de API (`.env`), memórias e tarefas (`memory.json`), documentos (`docs/`) e skins ficam armazenados 100% localmente no seu PC.
+- Nada sai do PC em seu nome sem você ver: mensagens no WhatsApp e Discord sugeridas pela IA só são enviadas depois da sua confirmação.
+- A interface roda com política de segurança (CSP) que bloqueia scripts de terceiros, e a fonte vem embutida. De fora, ela só carrega as prévias da Galeria de Skins, quando você abre a galeria.
 - Requisições externas ocorrem apenas para os serviços configurados pelo próprio usuário (ex.: Groq, Google Gemini, OpenAI, Fish Audio, Discord Webhook), para o Open-Meteo quando você consulta o clima, para a Galeria Online de skins quando aberta manualmente e para a verificação opcional de atualizações no GitHub Releases.
 
 ## Licença & Créditos
