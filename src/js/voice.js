@@ -204,6 +204,7 @@ async function playTtsPayload(audioBase64, mime, { clearQueue = true } = {}) {
       for (let i = 0; i < timeData.length; i++) sum += Math.abs(timeData[i] - 128);
       const amp = sum / timeData.length;
       smoothAmp = smoothAmp * 0.72 + amp * 0.28;
+      VoiceFx.setLevel('tts', smoothAmp / 18);
 
       const now = performance.now();
       const isSeated = currentMood === 'sit' || perchedHwnd !== null;
@@ -363,7 +364,9 @@ async function drainTtsQueue(sessionId) {
 }
 
 function enqueueVoiceChunk(text, sessionId) {
-  const clean = text.replace(/\|/g, ' ').replace(/\r?\n/g, ' ').trim();
+  // A voz lê o texto sem marcação: nada de "asterisco" nem URL soletrada.
+  const plain = window.AsterMarkdown ? AsterMarkdown.toPlain(text) : text;
+  const clean = plain.replace(/\|/g, ' ').replace(/\r?\n/g, ' ').trim();
   if (!clean || sessionId !== ttsSessionId) return;
   setTtsPending(true);
   // Dispara síntese imediatamente em paralelo enquanto o áudio anterior ainda toca (ou texto ainda chega)

@@ -212,6 +212,7 @@ async function startMicCapture() {
     let sum = 0;
     for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
     const rms = Math.sqrt(sum / input.length);
+    VoiceFx.setLevel('mic', (rms - voiceState.noise) / 0.05);
 
     if (calibFrames < 8) {
       calibSum += rms;
@@ -270,7 +271,7 @@ async function startMicCapture() {
       if (voicedCount < MIN_VOICED_FRAMES) {
         isListeningVoice = false;
         sprite.src = SPRITES[currentMood] || SPRITES.idle;
-        speechText.innerText = 'Escutando... (diga "Aster" + pedido)';
+        setBubbleText('Escutando... (diga "Aster" + pedido)');
         return;
       }
       isListeningVoice = false;

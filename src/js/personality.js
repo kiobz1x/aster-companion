@@ -255,7 +255,7 @@ async function refreshTtsVolume() {
     applyFullscreenBehavior(isFullscreenActive);
     history[0] = { role: 'system', content: buildSystemPrompt() };
     if (userName && speechText && speechText.innerText === 'Tô na área. Clica em mim ou aperta Alt+A pra conversar.') {
-      speechText.innerText = `Tô na área, ${userName}. Clica em mim ou aperta Alt+A pra conversar.`;
+      setBubbleText(`Tô na área, ${userName}. Clica em mim ou aperta Alt+A pra conversar.`);
     }
   } catch (_) {}
 }

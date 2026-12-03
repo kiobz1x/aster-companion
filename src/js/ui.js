@@ -41,7 +41,7 @@ histPrevBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   if (bubbleHistoryIdx > 0) {
     bubbleHistoryIdx--;
-    speechText.innerText = bubbleHistory[bubbleHistoryIdx];
+    setBubbleText(bubbleHistory[bubbleHistoryIdx]);
     updateBubbleHistoryUI();
     scheduleBubbleAutoHide(9000);
   }
@@ -50,7 +50,7 @@ histNextBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   if (bubbleHistoryIdx < bubbleHistory.length - 1) {
     bubbleHistoryIdx++;
-    speechText.innerText = bubbleHistory[bubbleHistoryIdx];
+    setBubbleText(bubbleHistory[bubbleHistoryIdx]);
     updateBubbleHistoryUI();
     scheduleBubbleAutoHide(9000);
   }
@@ -266,9 +266,26 @@ function scheduleBubbleAutoHide(delayMs = 9000) {
   }, delayMs);
 }
 
+// Único lugar que escreve no balão: "..." vira a animação de "pensando", o resto passa pelo markdown.
+function setBubbleText(text) {
+  const raw = String(text ?? '');
+  speechText.classList.toggle('is-typing', raw === '...');
+  if (raw === '...') {
+    const dots = document.createElement('span');
+    dots.className = 'typing-dots';
+    dots.setAttribute('aria-label', 'Pensando');
+    dots.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+    speechText.replaceChildren(dots);
+  } else if (window.AsterMarkdown) {
+    speechText.replaceChildren(AsterMarkdown.render(raw));
+  } else {
+    speechText.textContent = raw;
+  }
+}
+
 function showBubble(text, autoHideMs = 9000) {
   if (typeof text === 'string') {
-    speechText.innerText = text;
+    setBubbleText(text);
     if (autoHideMs > 0) recordBubbleMessage(text);
   }
   speechBubble.classList.remove('ui-hidden');
@@ -321,6 +338,14 @@ function toggleChat() {
 
 speechBubble.addEventListener('mouseenter', () => { bubbleHovered = true; });
 speechBubble.addEventListener('mouseleave', () => { bubbleHovered = false; scheduleBubbleAutoHide(4000); });
+// Links do balão (markdown) abrem no navegador padrão; open_url só aceita http/https.
+speechText.addEventListener('click', (e) => {
+  const link = e.target.closest?.('.md-link');
+  if (!link) return;
+  e.preventDefault();
+  e.stopPropagation();
+  invoke?.('open_url', { url: link.dataset.href }).catch(() => {});
+});
 inputBox.addEventListener('mouseenter', () => { chatHovered = true; });
 inputBox.addEventListener('mouseleave', () => { chatHovered = false; scheduleChatAutoHide(8000); });
 userInput.addEventListener('blur', () => scheduleChatAutoHide(6000));
