@@ -6,6 +6,9 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "build:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File build_exe.ps1",
+    "test": "npm run test:js && npm run test:rust",
+    "test:js": "node --test tests/",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "tauri": "tauri"
   },
   "devDependencies": {
