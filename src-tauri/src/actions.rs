@@ -207,254 +207,257 @@ pub fn open_app(name: String) -> Result<(), String> {
         _ => None,
     };
 
-fn parse_vdf_quoted_value(line: &str, key: &str) -> Option<String> {
-    let mut parts = line.split('"');
-    let _ = parts.next()?;
-    let k = parts.next()?;
-    if !k.eq_ignore_ascii_case(key) {
-        return None;
-    }
-    let _ = parts.next()?;
-    let val = parts.next()?;
-    Some(val.replace("\\\\", "\\"))
-}
-
-fn norm_game_query(s: &str) -> String {
-    normalize_app_key(s)
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn collect_steamapps_dirs() -> Vec<std::path::PathBuf> {
-    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
-    let defaults = [
-        r"C:\Program Files (x86)\Steam\steamapps",
-        r"C:\Program Files\Steam\steamapps",
-        r"D:\SteamLibrary\steamapps",
-        r"E:\SteamLibrary\steamapps",
-    ];
-    for d in defaults {
-        let p = std::path::PathBuf::from(d);
-        if p.is_dir() && !dirs.contains(&p) {
-            dirs.push(p);
+    fn parse_vdf_quoted_value(line: &str, key: &str) -> Option<String> {
+        let mut parts = line.split('"');
+        let _ = parts.next()?;
+        let k = parts.next()?;
+        if !k.eq_ignore_ascii_case(key) {
+            return None;
         }
+        let _ = parts.next()?;
+        let val = parts.next()?;
+        Some(val.replace("\\\\", "\\"))
     }
 
-    // Lê libraryfolders.vdf para descobrir bibliotecas da Steam em qualquer HD/SSD
-    for base in [
-        r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf",
-        r"C:\Program Files\Steam\steamapps\libraryfolders.vdf",
-    ] {
-        if let Ok(content) = std::fs::read_to_string(base) {
-            for line in content.lines() {
-                if let Some(lib_path) = parse_vdf_quoted_value(line, "path") {
-                    let sa = std::path::PathBuf::from(lib_path).join("steamapps");
-                    if sa.is_dir() && !dirs.contains(&sa) {
-                        dirs.push(sa);
-                    }
-                }
+    fn norm_game_query(s: &str) -> String {
+        normalize_app_key(s)
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn collect_steamapps_dirs() -> Vec<std::path::PathBuf> {
+        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        let defaults = [
+            r"C:\Program Files (x86)\Steam\steamapps",
+            r"C:\Program Files\Steam\steamapps",
+            r"D:\SteamLibrary\steamapps",
+            r"E:\SteamLibrary\steamapps",
+        ];
+        for d in defaults {
+            let p = std::path::PathBuf::from(d);
+            if p.is_dir() && !dirs.contains(&p) {
+                dirs.push(p);
             }
         }
-    }
-    dirs
-}
 
-fn find_steam_game_appid(query: &str) -> Option<String> {
-    let q = norm_game_query(query);
-    if q.len() < 2 {
-        return None;
-    }
-    let q_words: Vec<&str> = q.split_whitespace().collect();
-    let mut best: Option<(u8, usize, String)> = None;
-
-    for dir in collect_steamapps_dirs() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if !fname.starts_with("appmanifest_") || !fname.ends_with(".acf") {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let mut appid = String::new();
-            let mut gname = String::new();
-            for line in text.lines() {
-                if appid.is_empty() {
-                    if let Some(v) = parse_vdf_quoted_value(line, "appid") {
-                        appid = v;
+        // Lê libraryfolders.vdf para descobrir bibliotecas da Steam em qualquer HD/SSD
+        for base in [
+            r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf",
+            r"C:\Program Files\Steam\steamapps\libraryfolders.vdf",
+        ] {
+            if let Ok(content) = std::fs::read_to_string(base) {
+                for line in content.lines() {
+                    if let Some(lib_path) = parse_vdf_quoted_value(line, "path") {
+                        let sa = std::path::PathBuf::from(lib_path).join("steamapps");
+                        if sa.is_dir() && !dirs.contains(&sa) {
+                            dirs.push(sa);
+                        }
                     }
                 }
-                if gname.is_empty() {
-                    if let Some(v) = parse_vdf_quoted_value(line, "name") {
-                        gname = v;
-                    }
-                }
-                if !appid.is_empty() && !gname.is_empty() {
-                    break;
-                }
             }
-            if appid.is_empty() || gname.is_empty() {
+        }
+        dirs
+    }
+
+    fn find_steam_game_appid(query: &str) -> Option<String> {
+        let q = norm_game_query(query);
+        if q.len() < 2 {
+            return None;
+        }
+        let q_words: Vec<&str> = q.split_whitespace().collect();
+        let mut best: Option<(u8, usize, String)> = None;
+
+        for dir in collect_steamapps_dirs() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
-            }
-            let n = norm_game_query(&gname);
-            if n.contains("steamworks common redistributables") || n.starts_with("proton ") {
-                continue;
-            }
-            let score = if n == q {
-                3
-            } else if n.starts_with(&q) || n.contains(&q) {
-                2
-            } else if !q_words.is_empty() && q_words.iter().all(|w| n.contains(w)) {
-                1
-            } else {
-                0
             };
-            if score > 0 {
-                let replace = match &best {
-                    None => true,
-                    Some((bs, blen, _)) => score > *bs || (score == *bs && n.len() < *blen),
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if !fname.starts_with("appmanifest_") || !fname.ends_with(".acf") {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
                 };
-                if replace {
-                    best = Some((score, n.len(), appid));
+                let mut appid = String::new();
+                let mut gname = String::new();
+                for line in text.lines() {
+                    if appid.is_empty() {
+                        if let Some(v) = parse_vdf_quoted_value(line, "appid") {
+                            appid = v;
+                        }
+                    }
+                    if gname.is_empty() {
+                        if let Some(v) = parse_vdf_quoted_value(line, "name") {
+                            gname = v;
+                        }
+                    }
+                    if !appid.is_empty() && !gname.is_empty() {
+                        break;
+                    }
+                }
+                if appid.is_empty() || gname.is_empty() {
+                    continue;
+                }
+                let n = norm_game_query(&gname);
+                if n.contains("steamworks common redistributables") || n.starts_with("proton ") {
+                    continue;
+                }
+                let score = if n == q {
+                    3
+                } else if n.starts_with(&q) || n.contains(&q) {
+                    2
+                } else if !q_words.is_empty() && q_words.iter().all(|w| n.contains(w)) {
+                    1
+                } else {
+                    0
+                };
+                if score > 0 {
+                    let replace = match &best {
+                        None => true,
+                        Some((bs, blen, _)) => score > *bs || (score == *bs && n.len() < *blen),
+                    };
+                    if replace {
+                        best = Some((score, n.len(), appid));
+                    }
                 }
             }
         }
+
+        best.map(|(_, _, id)| id)
     }
 
-    best.map(|(_, _, id)| id)
-}
+    fn find_start_menu_shortcut(query: &str) -> Option<String> {
+        let q = norm_game_query(query);
+        if q.len() < 2 {
+            return None;
+        }
+        let q_words: Vec<&str> = q.split_whitespace().collect();
+        let wants_studio = q.contains("studio");
 
-fn find_start_menu_shortcut(query: &str) -> Option<String> {
-    let q = norm_game_query(query);
-    if q.len() < 2 {
-        return None;
-    }
-    let q_words: Vec<&str> = q.split_whitespace().collect();
-    let wants_studio = q.contains("studio");
-
-    let mut roots: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let p = std::path::PathBuf::from(appdata)
+        let mut roots: Vec<std::path::PathBuf> = Vec::new();
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let p = std::path::PathBuf::from(appdata)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs");
+            if p.is_dir() {
+                roots.push(p);
+            }
+        }
+        let progdata =
+            std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
+        let common = std::path::PathBuf::from(progdata)
             .join("Microsoft")
             .join("Windows")
             .join("Start Menu")
             .join("Programs");
-        if p.is_dir() {
-            roots.push(p);
+        if common.is_dir() && !roots.contains(&common) {
+            roots.push(common);
         }
-    }
-    let progdata = std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
-    let common = std::path::PathBuf::from(progdata)
-        .join("Microsoft")
-        .join("Windows")
-        .join("Start Menu")
-        .join("Programs");
-    if common.is_dir() && !roots.contains(&common) {
-        roots.push(common);
-    }
 
-    let mut best: Option<(u8, usize, String)> = None;
-    let mut stack: Vec<(std::path::PathBuf, u8)> = roots.into_iter().map(|r| (r, 0)).collect();
+        let mut best: Option<(u8, usize, String)> = None;
+        let mut stack: Vec<(std::path::PathBuf, u8)> = roots.into_iter().map(|r| (r, 0)).collect();
 
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if depth < 3 {
-                    stack.push((path, depth + 1));
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if depth < 3 {
+                        stack.push((path, depth + 1));
+                    }
+                    continue;
                 }
-                continue;
-            }
-            let is_lnk = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("lnk"))
-                .unwrap_or(false);
-            if !is_lnk {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let n = norm_game_query(stem);
-            if n.is_empty()
-                || n.contains("uninstall")
-                || n.contains("desinstalar")
-                || n.contains("readme")
-                || n.contains("manual")
-                || n.contains("website")
-                || n.contains("documentation")
-                || n.contains("changelog")
-            {
-                continue;
-            }
-            if !wants_studio && n.contains("roblox studio") {
-                continue;
-            }
+                let is_lnk = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("lnk"))
+                    .unwrap_or(false);
+                if !is_lnk {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let n = norm_game_query(stem);
+                if n.is_empty()
+                    || n.contains("uninstall")
+                    || n.contains("desinstalar")
+                    || n.contains("readme")
+                    || n.contains("manual")
+                    || n.contains("website")
+                    || n.contains("documentation")
+                    || n.contains("changelog")
+                {
+                    continue;
+                }
+                if !wants_studio && n.contains("roblox studio") {
+                    continue;
+                }
 
-            let score = if n == q {
-                4
-            } else if n == format!("{q} player") || n == format!("{q} launcher") {
-                3
-            } else if n.starts_with(&q) {
-                2
-            } else if n.contains(&q)
-                || (!q_words.is_empty() && q_words.iter().all(|w| n.contains(w)))
-            {
-                1
-            } else {
-                0
-            };
+                let score = if n == q {
+                    4
+                } else if n == format!("{q} player") || n == format!("{q} launcher") {
+                    3
+                } else if n.starts_with(&q) {
+                    2
+                } else if n.contains(&q)
+                    || (!q_words.is_empty() && q_words.iter().all(|w| n.contains(w)))
+                {
+                    1
+                } else {
+                    0
+                };
 
-            if score > 0 {
+                if score > 0 {
+                    let replace = match &best {
+                        None => true,
+                        Some((bs, blen, _)) => score > *bs || (score == *bs && n.len() < *blen),
+                    };
+                    if replace {
+                        best = Some((score, n.len(), path.to_string_lossy().to_string()));
+                    }
+                }
+            }
+        }
+
+        best.map(|(_, _, p)| p)
+    }
+
+    fn find_roblox_player_exe() -> Option<String> {
+        let local = std::env::var("LOCALAPPDATA").ok()?;
+        let versions_dir = std::path::PathBuf::from(local)
+            .join("Roblox")
+            .join("Versions");
+        let entries = std::fs::read_dir(versions_dir).ok()?;
+        let mut best: Option<(std::time::SystemTime, String)> = None;
+        for entry in entries.flatten() {
+            let exe = entry.path().join("RobloxPlayerBeta.exe");
+            if exe.is_file() {
+                let mtime = exe
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
                 let replace = match &best {
                     None => true,
-                    Some((bs, blen, _)) => score > *bs || (score == *bs && n.len() < *blen),
+                    Some((bm, _)) => mtime > *bm,
                 };
                 if replace {
-                    best = Some((score, n.len(), path.to_string_lossy().to_string()));
+                    best = Some((mtime, exe.to_string_lossy().to_string()));
                 }
             }
         }
+        best.map(|(_, p)| p)
     }
-
-    best.map(|(_, _, p)| p)
-}
-
-fn find_roblox_player_exe() -> Option<String> {
-    let local = std::env::var("LOCALAPPDATA").ok()?;
-    let versions_dir = std::path::PathBuf::from(local).join("Roblox").join("Versions");
-    let entries = std::fs::read_dir(versions_dir).ok()?;
-    let mut best: Option<(std::time::SystemTime, String)> = None;
-    for entry in entries.flatten() {
-        let exe = entry.path().join("RobloxPlayerBeta.exe");
-        if exe.is_file() {
-            let mtime = exe
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            let replace = match &best {
-                None => true,
-                Some((bm, _)) => mtime > *bm,
-            };
-            if replace {
-                best = Some((mtime, exe.to_string_lossy().to_string()));
-            }
-        }
-    }
-    best.map(|(_, p)| p)
-}
 
     if let Some(target) = mapped {
         return shell_open(target);
@@ -496,7 +499,9 @@ fn find_roblox_player_exe() -> Option<String> {
 pub fn open_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-        return Err(format!("URL bloqueada (apenas http/https permitido): '{trimmed}'"));
+        return Err(format!(
+            "URL bloqueada (apenas http/https permitido): '{trimmed}'"
+        ));
     }
     shell_open(trimmed)
 }
@@ -661,7 +666,10 @@ if ($null -ne $playBtn) {
 
     run_ps_hidden(
         ps,
-        &[("ASTER_SPOTIFY_URI", &uri), ("ASTER_SPOTIFY_QUERY", trimmed)],
+        &[
+            ("ASTER_SPOTIFY_URI", &uri),
+            ("ASTER_SPOTIFY_QUERY", trimmed),
+        ],
     );
     Ok(())
 }
@@ -674,7 +682,10 @@ pub fn send_whatsapp(contact: String, message: String) -> Result<(), String> {
         return Err("Contato e mensagem são obrigatórios.".into());
     }
 
-    let digits: String = contact_trim.chars().filter(|c| c.is_ascii_digit()).collect();
+    let digits: String = contact_trim
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
     if digits.len() >= 10 {
         let phone = if digits.starts_with("55") {
             digits
@@ -761,7 +772,10 @@ try {
     }
 }
 "#;
-    run_ps_hidden(ps, &[("ASTER_CONTACT", contact_trim), ("ASTER_MSG", msg_trim)]);
+    run_ps_hidden(
+        ps,
+        &[("ASTER_CONTACT", contact_trim), ("ASTER_MSG", msg_trim)],
+    );
     Ok(())
 }
 
@@ -836,7 +850,14 @@ pub fn close_app(name: String) -> Result<String, String> {
         "edge" | "microsoft edge" => &["msedge.exe"],
         "firefox" => &["firefox.exe"],
         "opera" | "opera gx" => &["opera.exe"],
-        "navegador" | "browser" => &["brave.exe", "chrome.exe", "msedge.exe", "vivaldi.exe", "firefox.exe", "opera.exe"],
+        "navegador" | "browser" => &[
+            "brave.exe",
+            "chrome.exe",
+            "msedge.exe",
+            "vivaldi.exe",
+            "firefox.exe",
+            "opera.exe",
+        ],
         "vscode" | "vs code" | "code" => &["Code.exe"],
         "steam" => &["steam.exe"],
         "calculadora" | "calc" => &["CalculatorApp.exe", "Calculator.exe"],
@@ -846,7 +867,11 @@ pub fn close_app(name: String) -> Result<String, String> {
         "vlc" => &["vlc.exe"],
         "telegram" => &["Telegram.exe"],
         "terminal" | "powershell" | "cmd" => &["WindowsTerminal.exe"],
-        _ => return Err(format!("Por segurança, não fecho '{name}' automaticamente.")),
+        _ => {
+            return Err(format!(
+                "Por segurança, não fecho '{name}' automaticamente."
+            ))
+        }
     };
 
     #[cfg(windows)]

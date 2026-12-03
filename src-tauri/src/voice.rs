@@ -28,8 +28,9 @@ struct PyWorker {
 
 impl PyWorker {
     fn spawn(script_name: &str, ready_token: &str, cfg: &AppConfig) -> Result<Self, String> {
-        let root = find_project_root()
-            .ok_or_else(|| "Pasta do projeto (transcrever.py / .venv) não encontrada.".to_string())?;
+        let root = find_project_root().ok_or_else(|| {
+            "Pasta do projeto (transcrever.py / .venv) não encontrada.".to_string()
+        })?;
         let script_path = root.join(script_name);
         if !script_path.is_file() {
             return Err(format!("Script não encontrado: {}", script_path.display()));
@@ -56,9 +57,12 @@ impl PyWorker {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Falha ao iniciar {script_name} com {}: {e}", python_exe.display()))?;
+        let mut child = cmd.spawn().map_err(|e| {
+            format!(
+                "Falha ao iniciar {script_name} com {}: {e}",
+                python_exe.display()
+            )
+        })?;
 
         let stdin = child
             .stdin
@@ -142,7 +146,10 @@ impl VoiceManager {
     }
 
     fn ensure_whisper(&self) -> Result<(), String> {
-        let mut guard = self.whisper.lock().map_err(|_| "Lock Whisper falhou".to_string())?;
+        let mut guard = self
+            .whisper
+            .lock()
+            .map_err(|_| "Lock Whisper falhou".to_string())?;
         if let Some(w) = guard.as_mut() {
             if w.is_alive() {
                 return Ok(());
