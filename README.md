@@ -108,7 +108,7 @@ npm run build:exe # compila Aster.exe na raiz
 
 ```powershell
 npm test          # todos os testes (JS + Rust)
-npm run test:js   # só o frontend (node --test tests/)
+npm run test:js   # só o frontend (node --test)
 npm run test:rust # só o backend (cargo test)
 ```
 
