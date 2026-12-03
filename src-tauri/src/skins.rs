@@ -17,7 +17,7 @@ fn gallery_http() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(25))
-            .user_agent("Aster-Companion-Skins/1.4")
+            .user_agent("Aster-Companion-Skins/1.5")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })

@@ -2,6 +2,29 @@
 
 Todas as mudanças relevantes do projeto são documentadas neste arquivo.
 
+## [1.5.0] - 2026-12-03
+
+### Novos Recursos
+- **Markdown no balão de fala:** negrito, itálico, listas, títulos, código e links clicáveis (só `http`/`https`) aparecem formatados. O balão ganhou uma pontinha apontando para a Aster e três pontinhos animados enquanto ela pensa. A voz lê o texto sem a marcação e diz *"o link"* no lugar de URLs.
+- **Ondinha de voz:** 5 barras perto da Aster que reagem ao volume real, vermelhas quando o microfone está ouvindo e na cor do tema quando ela fala. O anel do botão do microfone cresce com o volume. No Modo Jogo a ondinha fica parada, e ela respeita a opção *reduzir animações* do Windows.
+- **Skins em grade:** *Configurações → Visual → Skins* mostra cada skin com arte grande e selo **Em uso**; clicar no card ativa. Checklist, Importar, Exportar e Apagar ficam no menu **⋯**.
+
+### Melhorias
+- **Menu do botão direito renovado:** ícones em cada item, interruptores animados no lugar de *ON/OFF* e submenu de skins com miniatura.
+- **Configurações mais polidas:** janela maior (900×680), listas de seleção no tema escuro (com teclado), aviso nas abas que salvam na hora, seções expansíveis com setinha e lixeira discreta em *Memória* e *Tarefas*.
+- **Fonte Inter embutida:** o visual não depende mais de internet (sai o Google Fonts). O nome **ASTER** ganhou fundo próprio e fica legível em papel de parede claro.
+- **Menos dependência de ferramentas externas:** inicialização com o Windows via API do registro (respeitando o liga/desliga do Gerenciador de Tarefas), zip de atualizações e skins feito pelo próprio app e chamadas ao Windows pelo crate oficial `windows`.
+- **Código reorganizado:** backend e frontend divididos em módulos menores, configuração com tipos reais e testes automáticos (Rust e JS) rodando no CI a cada push.
+
+### Correções & Segurança
+- **Política de segurança (CSP) ativada:** a interface só roda scripts do próprio app, e nomes de skins e textos vindos de fora são escapados antes de aparecer na tela.
+- **Ações que saem do PC pedem confirmação:** mensagens no WhatsApp e Discord só são enviadas depois que você confirma (expira em 2 min).
+- **Zips mais seguros:** atualizações e skins recusam arquivos que tentem sair da pasta, links simbólicos e *zip bombs*.
+- **Acentos na resposta da IA:** o streaming não quebra mais caracteres especiais divididos entre pacotes.
+- **`.env` protegido:** uma quebra de linha digitada num campo não cria mais uma chave nova escondida; a tag de versão do atualizador é validada antes de montar o link de download.
+
+---
+
 ## [1.4.1] - 2026-11-29
 
 ### Melhorias & Correções
