@@ -22,10 +22,9 @@ fn updater_http() -> &'static reqwest::Client {
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+use crate::util::CREATE_NO_WINDOW;
 
-const GITHUB_LATEST_WEB_URL: &str =
-    "https://github.com/kiobz1x/aster-companion/releases/latest";
+const GITHUB_LATEST_WEB_URL: &str = "https://github.com/kiobz1x/aster-companion/releases/latest";
 const GITHUB_LATEST_URL: &str =
     "https://api.github.com/repos/kiobz1x/aster-companion/releases/latest";
 const ALLOWED_DOWNLOAD_PREFIX: &str =
@@ -67,6 +66,22 @@ fn parse_semver(raw: &str) -> (u32, u32, u32) {
     (major, minor, patch)
 }
 
+/// Extrai a tag de `.../releases/tag/v1.2.3?x#y`. Só aceita caracteres seguros, porque a tag
+/// vira parte da URL de download.
+fn tag_from_location(location: &str) -> Option<&str> {
+    let tag = location
+        .split("/releases/tag/")
+        .nth(1)?
+        .split(['?', '#'])
+        .next()?
+        .trim();
+    let safe = !tag.is_empty()
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    safe.then_some(tag)
+}
+
 async fn check_via_web_redirect(current: &str) -> Result<UpdateInfo, String> {
     let res = no_redirect_http()
         .head(GITHUB_LATEST_WEB_URL)
@@ -81,18 +96,9 @@ async fn check_via_web_redirect(current: &str) -> Result<UpdateInfo, String> {
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| format!("GitHub HTTP {}", res.status()))?;
 
-    let raw_tag = location
-        .split("/releases/tag/")
-        .nth(1)
-        .unwrap_or("")
-        .split(['?', '#'])
-        .next()
-        .unwrap_or("")
-        .trim();
-
-    if raw_tag.is_empty() {
+    let Some(raw_tag) = tag_from_location(location) else {
         return Err("Tag da última release não encontrada no redirect.".into());
-    }
+    };
 
     let latest = raw_tag.trim_start_matches(['v', 'V']).to_string();
     let release_url = format!("https://github.com/kiobz1x/aster-companion/releases/tag/{raw_tag}");
@@ -231,20 +237,8 @@ pub async fn install_update(app: AppHandle, download_url: String) -> Result<Stri
                 let _ = fs::remove_dir_all(&stage_for_extract);
             }
 
-            let ps_extract = format!(
-                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-                zip_for_extract.display().to_string().replace('\'', "''"),
-                stage_for_extract.display().to_string().replace('\'', "''"),
-            );
-            let mut ex_cmd = Command::new("powershell");
-            ex_cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_extract]);
-            ex_cmd.creation_flags(CREATE_NO_WINDOW);
-            let ex_status = ex_cmd
-                .status()
-                .map_err(|e| format!("Erro ao extrair atualização: {e}"))?;
-            if !ex_status.success() {
-                return Err("Falha ao extrair o pacote .zip da atualização.".into());
-            }
+            crate::archive::extract_zip(&zip_for_extract, &stage_for_extract)
+                .map_err(|e| format!("Falha ao extrair o pacote da atualização: {e}"))?;
 
             // Suporta tanto zip com pasta raiz (Aster-Companion\Aster.exe) quanto direto na raiz (Aster.exe)
             if stage_for_extract.join("Aster.exe").is_file() {
@@ -298,5 +292,38 @@ pub async fn install_update(app: AppHandle, download_url: String) -> Result<Stri
 
         app.exit(0);
         Ok("Atualizando e reiniciando a Aster...".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compara_versoes_semver() {
+        assert_eq!(parse_semver("v1.4.1"), (1, 4, 1));
+        assert_eq!(parse_semver("1.10.0-beta"), (1, 10, 0));
+        assert_eq!(parse_semver("2"), (2, 0, 0));
+        assert_eq!(parse_semver("lixo"), (0, 0, 0));
+        assert!(parse_semver("1.10.0") > parse_semver("1.9.9")); // não compara como texto
+        assert!(parse_semver("v1.4.1") == parse_semver("1.4.1"));
+    }
+
+    #[test]
+    fn extrai_tag_do_redirect() {
+        let base = "https://github.com/kiobz1x/aster-companion/releases/tag/";
+        assert_eq!(tag_from_location(&format!("{base}v1.4.1")), Some("v1.4.1"));
+        assert_eq!(
+            tag_from_location(&format!("{base}v1.5.0?foo=1#bar")),
+            Some("v1.5.0")
+        );
+        assert_eq!(
+            tag_from_location("https://github.com/kiobz1x/aster-companion/releases"),
+            None
+        );
+        assert_eq!(tag_from_location(base), None);
+        // nada que escape da pasta de download
+        assert_eq!(tag_from_location(&format!("{base}../../evil")), None);
+        assert_eq!(tag_from_location(&format!("{base}v1 2")), None);
     }
 }

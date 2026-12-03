@@ -1,4 +1,4 @@
-use crate::config::{find_project_root, AppConfig};
+use crate::config::{find_project_root, AppConfig, TtsProvider};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde::Serialize;
@@ -16,7 +16,7 @@ use tauri::State;
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+use crate::util::CREATE_NO_WINDOW;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -28,8 +28,9 @@ struct PyWorker {
 
 impl PyWorker {
     fn spawn(script_name: &str, ready_token: &str, cfg: &AppConfig) -> Result<Self, String> {
-        let root = find_project_root()
-            .ok_or_else(|| "Pasta do projeto (transcrever.py / .venv) não encontrada.".to_string())?;
+        let root = find_project_root().ok_or_else(|| {
+            "Pasta do projeto (transcrever.py / .venv) não encontrada.".to_string()
+        })?;
         let script_path = root.join(script_name);
         if !script_path.is_file() {
             return Err(format!("Script não encontrado: {}", script_path.display()));
@@ -56,9 +57,12 @@ impl PyWorker {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Falha ao iniciar {script_name} com {}: {e}", python_exe.display()))?;
+        let mut child = cmd.spawn().map_err(|e| {
+            format!(
+                "Falha ao iniciar {script_name} com {}: {e}",
+                python_exe.display()
+            )
+        })?;
 
         let stdin = child
             .stdin
@@ -142,7 +146,10 @@ impl VoiceManager {
     }
 
     fn ensure_whisper(&self) -> Result<(), String> {
-        let mut guard = self.whisper.lock().map_err(|_| "Lock Whisper falhou".to_string())?;
+        let mut guard = self
+            .whisper
+            .lock()
+            .map_err(|_| "Lock Whisper falhou".to_string())?;
         if let Some(w) = guard.as_mut() {
             if w.is_alive() {
                 return Ok(());
@@ -304,7 +311,7 @@ pub async fn synthesize_fish_speech(
     text: String,
 ) -> Result<Option<AudioPayload>, String> {
     let cfg = AppConfig::load();
-    if cfg.tts_enabled != "1" {
+    if !cfg.tts_enabled {
         return Ok(None);
     }
 
@@ -313,9 +320,12 @@ pub async fn synthesize_fish_speech(
         return Ok(None);
     }
 
-    let use_edge_neural = cfg.tts_provider.eq_ignore_ascii_case("edge")
-        || cfg.tts_provider.eq_ignore_ascii_case("windows")
-        || (!cfg.tts_provider.eq_ignore_ascii_case("fish") && cfg.fish_api_key.is_empty());
+    let use_edge_neural = match cfg.tts_provider {
+        TtsProvider::Edge => true,
+        TtsProvider::Fish => false,
+        // Automático: voz grátis do Windows quando não há chave do Fish Audio
+        TtsProvider::Auto => cfg.fish_api_key.is_empty(),
+    };
     if use_edge_neural {
         // Usa voz Neural PT-BR nativa do Microsoft Edge WebView2 (Thalita / Francisca Online Natural)
         return Ok(Some(AudioPayload {

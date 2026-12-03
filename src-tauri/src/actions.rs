@@ -1,51 +1,32 @@
+use crate::launcher;
 use std::process::Command;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-#[cfg(windows)]
-#[link(name = "user32")]
-extern "system" {
-    fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: u32, dw_extra_info: usize);
-}
-
-#[cfg(windows)]
-#[link(name = "shell32")]
-extern "system" {
-    fn ShellExecuteW(
-        hwnd: *mut std::ffi::c_void,
-        lp_operation: *const u16,
-        lp_file: *const u16,
-        lp_parameters: *const u16,
-        lp_directory: *const u16,
-        n_show_cmd: i32,
-    ) -> isize;
-}
-
-#[cfg(windows)]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use crate::util::CREATE_NO_WINDOW;
 
 #[cfg(windows)]
 fn shell_open(target: &str) -> Result<(), String> {
-    let op = to_wide("open");
-    let file = to_wide(target);
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
+
     let ret = unsafe {
         ShellExecuteW(
-            std::ptr::null_mut(),
-            op.as_ptr(),
-            file.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            5, // SW_SHOW
+            None,
+            w!("open"),
+            &HSTRING::from(target),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOW,
         )
     };
-    if ret <= 32 {
-        Err(format!("Falha ao abrir '{target}' (código Win32: {ret})"))
+    // Valores até 32 são códigos de erro (documentação do ShellExecute).
+    let code = ret.0 as isize;
+    if code <= 32 {
+        Err(format!("Falha ao abrir '{target}' (código Win32: {code})"))
     } else {
         Ok(())
     }
@@ -69,7 +50,7 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
-fn normalize_app_key(raw: &str) -> String {
+pub(crate) fn normalize_app_key(raw: &str) -> String {
     raw.trim()
         .to_lowercase()
         .replace('ç', "c")
@@ -207,296 +188,52 @@ pub fn open_app(name: String) -> Result<(), String> {
         _ => None,
     };
 
-fn parse_vdf_quoted_value(line: &str, key: &str) -> Option<String> {
-    let mut parts = line.split('"');
-    let _ = parts.next()?;
-    let k = parts.next()?;
-    if !k.eq_ignore_ascii_case(key) {
-        return None;
-    }
-    let _ = parts.next()?;
-    let val = parts.next()?;
-    Some(val.replace("\\\\", "\\"))
-}
-
-fn norm_game_query(s: &str) -> String {
-    normalize_app_key(s)
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn collect_steamapps_dirs() -> Vec<std::path::PathBuf> {
-    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
-    let defaults = [
-        r"C:\Program Files (x86)\Steam\steamapps",
-        r"C:\Program Files\Steam\steamapps",
-        r"D:\SteamLibrary\steamapps",
-        r"E:\SteamLibrary\steamapps",
-    ];
-    for d in defaults {
-        let p = std::path::PathBuf::from(d);
-        if p.is_dir() && !dirs.contains(&p) {
-            dirs.push(p);
-        }
-    }
-
-    // Lê libraryfolders.vdf para descobrir bibliotecas da Steam em qualquer HD/SSD
-    for base in [
-        r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf",
-        r"C:\Program Files\Steam\steamapps\libraryfolders.vdf",
-    ] {
-        if let Ok(content) = std::fs::read_to_string(base) {
-            for line in content.lines() {
-                if let Some(lib_path) = parse_vdf_quoted_value(line, "path") {
-                    let sa = std::path::PathBuf::from(lib_path).join("steamapps");
-                    if sa.is_dir() && !dirs.contains(&sa) {
-                        dirs.push(sa);
-                    }
-                }
-            }
-        }
-    }
-    dirs
-}
-
-fn find_steam_game_appid(query: &str) -> Option<String> {
-    let q = norm_game_query(query);
-    if q.len() < 2 {
-        return None;
-    }
-    let q_words: Vec<&str> = q.split_whitespace().collect();
-    let mut best: Option<(u8, usize, String)> = None;
-
-    for dir in collect_steamapps_dirs() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if !fname.starts_with("appmanifest_") || !fname.ends_with(".acf") {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let mut appid = String::new();
-            let mut gname = String::new();
-            for line in text.lines() {
-                if appid.is_empty() {
-                    if let Some(v) = parse_vdf_quoted_value(line, "appid") {
-                        appid = v;
-                    }
-                }
-                if gname.is_empty() {
-                    if let Some(v) = parse_vdf_quoted_value(line, "name") {
-                        gname = v;
-                    }
-                }
-                if !appid.is_empty() && !gname.is_empty() {
-                    break;
-                }
-            }
-            if appid.is_empty() || gname.is_empty() {
-                continue;
-            }
-            let n = norm_game_query(&gname);
-            if n.contains("steamworks common redistributables") || n.starts_with("proton ") {
-                continue;
-            }
-            let score = if n == q {
-                3
-            } else if n.starts_with(&q) || n.contains(&q) {
-                2
-            } else if !q_words.is_empty() && q_words.iter().all(|w| n.contains(w)) {
-                1
-            } else {
-                0
-            };
-            if score > 0 {
-                let replace = match &best {
-                    None => true,
-                    Some((bs, blen, _)) => score > *bs || (score == *bs && n.len() < *blen),
-                };
-                if replace {
-                    best = Some((score, n.len(), appid));
-                }
-            }
-        }
-    }
-
-    best.map(|(_, _, id)| id)
-}
-
-fn find_start_menu_shortcut(query: &str) -> Option<String> {
-    let q = norm_game_query(query);
-    if q.len() < 2 {
-        return None;
-    }
-    let q_words: Vec<&str> = q.split_whitespace().collect();
-    let wants_studio = q.contains("studio");
-
-    let mut roots: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let p = std::path::PathBuf::from(appdata)
-            .join("Microsoft")
-            .join("Windows")
-            .join("Start Menu")
-            .join("Programs");
-        if p.is_dir() {
-            roots.push(p);
-        }
-    }
-    let progdata = std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
-    let common = std::path::PathBuf::from(progdata)
-        .join("Microsoft")
-        .join("Windows")
-        .join("Start Menu")
-        .join("Programs");
-    if common.is_dir() && !roots.contains(&common) {
-        roots.push(common);
-    }
-
-    let mut best: Option<(u8, usize, String)> = None;
-    let mut stack: Vec<(std::path::PathBuf, u8)> = roots.into_iter().map(|r| (r, 0)).collect();
-
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if depth < 3 {
-                    stack.push((path, depth + 1));
-                }
-                continue;
-            }
-            let is_lnk = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("lnk"))
-                .unwrap_or(false);
-            if !is_lnk {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let n = norm_game_query(stem);
-            if n.is_empty()
-                || n.contains("uninstall")
-                || n.contains("desinstalar")
-                || n.contains("readme")
-                || n.contains("manual")
-                || n.contains("website")
-                || n.contains("documentation")
-                || n.contains("changelog")
-            {
-                continue;
-            }
-            if !wants_studio && n.contains("roblox studio") {
-                continue;
-            }
-
-            let score = if n == q {
-                4
-            } else if n == format!("{q} player") || n == format!("{q} launcher") {
-                3
-            } else if n.starts_with(&q) {
-                2
-            } else if n.contains(&q)
-                || (!q_words.is_empty() && q_words.iter().all(|w| n.contains(w)))
-            {
-                1
-            } else {
-                0
-            };
-
-            if score > 0 {
-                let replace = match &best {
-                    None => true,
-                    Some((bs, blen, _)) => score > *bs || (score == *bs && n.len() < *blen),
-                };
-                if replace {
-                    best = Some((score, n.len(), path.to_string_lossy().to_string()));
-                }
-            }
-        }
-    }
-
-    best.map(|(_, _, p)| p)
-}
-
-fn find_roblox_player_exe() -> Option<String> {
-    let local = std::env::var("LOCALAPPDATA").ok()?;
-    let versions_dir = std::path::PathBuf::from(local).join("Roblox").join("Versions");
-    let entries = std::fs::read_dir(versions_dir).ok()?;
-    let mut best: Option<(std::time::SystemTime, String)> = None;
-    for entry in entries.flatten() {
-        let exe = entry.path().join("RobloxPlayerBeta.exe");
-        if exe.is_file() {
-            let mtime = exe
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            let replace = match &best {
-                None => true,
-                Some((bm, _)) => mtime > *bm,
-            };
-            if replace {
-                best = Some((mtime, exe.to_string_lossy().to_string()));
-            }
-        }
-    }
-    best.map(|(_, p)| p)
-}
-
     if let Some(target) = mapped {
         return shell_open(target);
     }
 
     // Tenta abrir qualquer jogo instalado na biblioteca Steam pelo nome
-    if let Some(appid) = find_steam_game_appid(&name) {
+    if let Some(appid) = launcher::find_steam_game_appid(&name) {
         return shell_open(&format!("steam://rungameid/{appid}"));
     }
 
     // Tenta abrir qualquer aplicativo/jogo instalado via atalho (.lnk) do Menu Iniciar
-    if let Some(lnk_path) = find_start_menu_shortcut(&name) {
+    if let Some(lnk_path) = launcher::find_start_menu_shortcut(&name) {
         return shell_open(&lnk_path);
     }
 
     // Fallback direto para Roblox Player caso o atalho do Menu Iniciar tenha sido removido
     if matches!(key.as_str(), "roblox" | "roblox player") {
-        if let Some(roblox_exe) = find_roblox_player_exe() {
+        if let Some(roblox_exe) = launcher::find_roblox_player_exe() {
             return shell_open(&roblox_exe);
         }
     }
 
     // Fallback seguro: apenas nomes simples alfanuméricos sem metacaracteres de shell
     let trimmed = name.trim();
-    let is_safe = !trimmed.is_empty()
-        && trimmed.len() <= 64
-        && trimmed
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'));
-
-    if !is_safe {
+    if !is_safe_fallback_name(trimmed) {
         return Err(format!("Aplicativo bloqueado por segurança: '{trimmed}'"));
     }
 
     shell_open(trimmed)
 }
 
+/// Nome aceito no fallback do ShellExecute: só alfanumérico ASCII, espaço, `-`, `_` e `.`.
+fn is_safe_fallback_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+}
+
 #[tauri::command]
 pub fn open_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-        return Err(format!("URL bloqueada (apenas http/https permitido): '{trimmed}'"));
+        return Err(format!(
+            "URL bloqueada (apenas http/https permitido): '{trimmed}'"
+        ));
     }
     shell_open(trimmed)
 }
@@ -505,20 +242,25 @@ pub fn open_url(url: String) -> Result<(), String> {
 pub fn media_control(action: String) -> Result<(), String> {
     #[cfg(windows)]
     {
-        const KEYEVENTF_KEYUP: u32 = 0x0002;
-        let (vk, repeat): (u8, usize) = match action.trim().to_lowercase().as_str() {
-            "playpause" | "play" | "pause" => (0xB3, 1), // VK_MEDIA_PLAY_PAUSE
-            "next" => (0xB0, 1),                         // VK_MEDIA_NEXT_TRACK
-            "prev" | "previous" => (0xB1, 1),            // VK_MEDIA_PREV_TRACK
-            "mute" => (0xAD, 1),                         // VK_VOLUME_MUTE
-            "volup" => (0xAF, 4),                        // VK_VOLUME_UP (~+8%)
-            "voldown" => (0xAE, 4),                      // VK_VOLUME_DOWN (~-8%)
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_MEDIA_NEXT_TRACK,
+            VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+        };
+        let (vk, repeat) = match action.trim().to_lowercase().as_str() {
+            "playpause" | "play" | "pause" => (VK_MEDIA_PLAY_PAUSE, 1),
+            "next" => (VK_MEDIA_NEXT_TRACK, 1),
+            "prev" | "previous" => (VK_MEDIA_PREV_TRACK, 1),
+            "mute" => (VK_VOLUME_MUTE, 1),
+            "volup" => (VK_VOLUME_UP, 4),     // ~+8%
+            "voldown" => (VK_VOLUME_DOWN, 4), // ~-8%
             other => return Err(format!("Ação de mídia desconhecida: '{other}'")),
         };
 
+        // Teclas virtuais cabem em um byte (VK_* vão até 0xFE).
+        let vk = vk.0 as u8;
         unsafe {
             for _ in 0..repeat {
-                keybd_event(vk, 0, 0, 0);
+                keybd_event(vk, 0, KEYBD_EVENT_FLAGS(0), 0);
                 keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
             }
         }
@@ -661,7 +403,10 @@ if ($null -ne $playBtn) {
 
     run_ps_hidden(
         ps,
-        &[("ASTER_SPOTIFY_URI", &uri), ("ASTER_SPOTIFY_QUERY", trimmed)],
+        &[
+            ("ASTER_SPOTIFY_URI", &uri),
+            ("ASTER_SPOTIFY_QUERY", trimmed),
+        ],
     );
     Ok(())
 }
@@ -674,7 +419,10 @@ pub fn send_whatsapp(contact: String, message: String) -> Result<(), String> {
         return Err("Contato e mensagem são obrigatórios.".into());
     }
 
-    let digits: String = contact_trim.chars().filter(|c| c.is_ascii_digit()).collect();
+    let digits: String = contact_trim
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
     if digits.len() >= 10 {
         let phone = if digits.starts_with("55") {
             digits
@@ -761,7 +509,10 @@ try {
     }
 }
 "#;
-    run_ps_hidden(ps, &[("ASTER_CONTACT", contact_trim), ("ASTER_MSG", msg_trim)]);
+    run_ps_hidden(
+        ps,
+        &[("ASTER_CONTACT", contact_trim), ("ASTER_MSG", msg_trim)],
+    );
     Ok(())
 }
 
@@ -836,7 +587,14 @@ pub fn close_app(name: String) -> Result<String, String> {
         "edge" | "microsoft edge" => &["msedge.exe"],
         "firefox" => &["firefox.exe"],
         "opera" | "opera gx" => &["opera.exe"],
-        "navegador" | "browser" => &["brave.exe", "chrome.exe", "msedge.exe", "vivaldi.exe", "firefox.exe", "opera.exe"],
+        "navegador" | "browser" => &[
+            "brave.exe",
+            "chrome.exe",
+            "msedge.exe",
+            "vivaldi.exe",
+            "firefox.exe",
+            "opera.exe",
+        ],
         "vscode" | "vs code" | "code" => &["Code.exe"],
         "steam" => &["steam.exe"],
         "calculadora" | "calc" => &["CalculatorApp.exe", "Calculator.exe"],
@@ -846,7 +604,11 @@ pub fn close_app(name: String) -> Result<String, String> {
         "vlc" => &["vlc.exe"],
         "telegram" => &["Telegram.exe"],
         "terminal" | "powershell" | "cmd" => &["WindowsTerminal.exe"],
-        _ => return Err(format!("Por segurança, não fecho '{name}' automaticamente.")),
+        _ => {
+            return Err(format!(
+                "Por segurança, não fecho '{name}' automaticamente."
+            ))
+        }
     };
 
     #[cfg(windows)]
@@ -918,5 +680,69 @@ pub fn cancel_shutdown() -> Result<String, String> {
     #[cfg(not(windows))]
     {
         Err("Cancelamento suportado apenas no Windows.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normaliza_nome_de_app() {
+        assert_eq!(normalize_app_key("  Configurações "), "configuracoes");
+        assert_eq!(normalize_app_key("Calculadora"), "calculadora");
+        assert_eq!(normalize_app_key("ÚLTIMO"), "ultimo");
+    }
+
+    #[test]
+    fn percent_encode_utf8_e_reservados() {
+        assert_eq!(percent_encode("abc-_.~123"), "abc-_.~123");
+        assert_eq!(percent_encode("oi tudo bem?"), "oi%20tudo%20bem%3F");
+        assert_eq!(percent_encode("ação"), "a%C3%A7%C3%A3o");
+        assert_eq!(percent_encode("a&b=c#d"), "a%26b%3Dc%23d");
+    }
+
+    #[test]
+    fn open_url_bloqueia_esquemas_perigosos() {
+        for url in [
+            "file:///C:/Windows/System32/cmd.exe",
+            "javascript:alert(1)",
+            "ms-settings:",
+            "  ",
+        ] {
+            assert!(open_url(url.to_string()).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn fallback_bloqueia_metacaracteres_de_shell() {
+        // Testa a validação pura: chamar open_app() aqui poderia abrir atalhos reais da máquina.
+        let longo = "a".repeat(65);
+        for name in [
+            "calc & del x",
+            "a|b",
+            "../../evil",
+            "x;y",
+            r"C:\Windows",
+            "",
+            "'a'",
+            &longo,
+        ] {
+            assert!(!is_safe_fallback_name(name), "{name}");
+        }
+        for name in ["notepad", "mspaint.exe", "my-app_2"] {
+            assert!(is_safe_fallback_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn close_app_recusa_processo_desconhecido() {
+        assert!(close_app("explorer".into()).is_err());
+        assert!(close_app("svchost".into()).is_err());
+    }
+
+    #[test]
+    fn media_control_recusa_acao_desconhecida() {
+        assert!(media_control("formatar".into()).is_err());
     }
 }

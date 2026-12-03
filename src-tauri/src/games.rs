@@ -87,7 +87,13 @@ pub async fn get_lol_state() -> LolState {
             let name = ev["EventName"].as_str().unwrap_or("").to_string();
             if matches!(
                 name.as_str(),
-                "FirstBlood" | "Multikill" | "Ace" | "DragonKill" | "BaronKill" | "ChampionKill" | "GameEnd"
+                "FirstBlood"
+                    | "Multikill"
+                    | "Ace"
+                    | "DragonKill"
+                    | "BaronKill"
+                    | "ChampionKill"
+                    | "GameEnd"
             ) {
                 events.push(LolEvent {
                     id: ev["EventID"].as_i64().unwrap_or(0),
@@ -168,7 +174,7 @@ fn weather_http() -> &'static reqwest::Client {
         reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(6))
             .timeout(Duration::from_secs(12))
-            .user_agent("Aster-Companion/1.4")
+            .user_agent("Aster-Companion/1.5")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
@@ -206,12 +212,20 @@ pub struct WeatherReport {
 pub async fn get_weather(city: String) -> Result<WeatherReport, String> {
     let query = city.trim().to_string();
     if query.is_empty() {
-        return Err("Informe o nome de uma cidade (ou salve sua cidade em Configurações -> Memória).".into());
+        return Err(
+            "Informe o nome de uma cidade (ou salve sua cidade em Configurações -> Memória)."
+                .into(),
+        );
     }
 
     let geo_res = weather_http()
         .get("https://geocoding-api.open-meteo.com/v1/search")
-        .query(&[("name", query.as_str()), ("count", "1"), ("language", "pt"), ("format", "json")])
+        .query(&[
+            ("name", query.as_str()),
+            ("count", "1"),
+            ("language", "pt"),
+            ("format", "json"),
+        ])
         .send()
         .await
         .map_err(|e| format!("Sem conexão para consultar clima: {e}"))?;
@@ -219,7 +233,10 @@ pub async fn get_weather(city: String) -> Result<WeatherReport, String> {
     if !geo_res.status().is_success() {
         return Err(format!("Erro buscando cidade (HTTP {}).", geo_res.status()));
     }
-    let geo: serde_json::Value = geo_res.json().await.map_err(|e| format!("Resposta inválida do geocoding: {e}"))?;
+    let geo: serde_json::Value = geo_res
+        .json()
+        .await
+        .map_err(|e| format!("Resposta inválida do geocoding: {e}"))?;
     let Some(first) = geo["results"].as_array().and_then(|a| a.first()) else {
         return Err(format!("Não achei a cidade \"{query}\"."));
     };
@@ -239,7 +256,10 @@ pub async fn get_weather(city: String) -> Result<WeatherReport, String> {
         .query(&[
             ("latitude", lat.to_string()),
             ("longitude", lon.to_string()),
-            ("current", "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code".to_string()),
+            (
+                "current",
+                "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code".to_string(),
+            ),
             ("daily", "precipitation_probability_max".to_string()),
             ("timezone", "auto".to_string()),
             ("forecast_days", "1".to_string()),
@@ -249,9 +269,15 @@ pub async fn get_weather(city: String) -> Result<WeatherReport, String> {
         .map_err(|e| format!("Erro consultando previsão: {e}"))?;
 
     if !fc_res.status().is_success() {
-        return Err(format!("Erro consultando previsão (HTTP {}).", fc_res.status()));
+        return Err(format!(
+            "Erro consultando previsão (HTTP {}).",
+            fc_res.status()
+        ));
     }
-    let fc: serde_json::Value = fc_res.json().await.map_err(|e| format!("Previsão inválida: {e}"))?;
+    let fc: serde_json::Value = fc_res
+        .json()
+        .await
+        .map_err(|e| format!("Previsão inválida: {e}"))?;
     let cur = &fc["current"];
     let temp_c = cur["temperature_2m"].as_f64().unwrap_or(0.0);
     let feels_like_c = cur["apparent_temperature"].as_f64().unwrap_or(temp_c);

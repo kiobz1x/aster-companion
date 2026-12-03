@@ -9,7 +9,7 @@ use std::process::Command;
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+use crate::util::CREATE_NO_WINDOW;
 
 const ALLOWED_EXTS: &[&str] = &["txt", "md", "markdown", "json", "csv", "log"];
 
@@ -74,9 +74,9 @@ fn normalize_text(s: &str) -> String {
 
 fn stem_pt(word: &str) -> String {
     let suffixes = [
-        "amentos", "imentos", "amento", "imento", "acoes", "icoes", "acao", "icao",
-        "ando", "endo", "indo", "mente", "idades", "idade", "istas", "ista",
-        "ores", "oras", "oes", "ais", "eis", "ois", "es", "s",
+        "amentos", "imentos", "amento", "imento", "acoes", "icoes", "acao", "icao", "ando", "endo",
+        "indo", "mente", "idades", "idade", "istas", "ista", "ores", "oras", "oes", "ais", "eis",
+        "ois", "es", "s",
     ];
     for suf in suffixes {
         if word.len() > suf.len() + 3 && word.ends_with(suf) {
@@ -156,7 +156,10 @@ pub fn docs_list() -> Result<Vec<DocInfo>, String> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
-        let size_kb = entry.metadata().map(|m| m.len().div_ceil(1024)).unwrap_or(0);
+        let size_kb = entry
+            .metadata()
+            .map(|m| m.len().div_ceil(1024))
+            .unwrap_or(0);
         list.push(DocInfo { name, size_kb });
     }
     list.sort_by_key(|a| a.name.to_lowercase());
@@ -209,7 +212,11 @@ fn docs_search_sync(query: String, max_chars: Option<usize>) -> Result<String, S
             continue;
         }
         // Ignora arquivos enormes (>2 MB) para manter busca instantânea
-        if entry.metadata().map(|m| m.len() > 2 * 1024 * 1024).unwrap_or(true) {
+        if entry
+            .metadata()
+            .map(|m| m.len() > 2 * 1024 * 1024)
+            .unwrap_or(true)
+        {
             continue;
         }
         let Ok(raw) = fs::read_to_string(&path) else {

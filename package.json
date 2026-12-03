@@ -1,11 +1,14 @@
 {
   "name": "aster-companion",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Aster Companion - Assistente de Desktop para Windows 11 (Tauri v2)",
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
     "build:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File build_exe.ps1",
+    "test": "npm run test:js && npm run test:rust",
+    "test:js": "node --test \"tests/*.test.mjs\"",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "tauri": "tauri"
   },
   "devDependencies": {

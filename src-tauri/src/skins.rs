@@ -17,7 +17,7 @@ fn gallery_http() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(25))
-            .user_agent("Aster-Companion-Skins/1.4")
+            .user_agent("Aster-Companion-Skins/1.5")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
@@ -56,7 +56,7 @@ fn read_cached_preview(path: &PathBuf, mime: &str) -> Option<String> {
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+use crate::util::CREATE_NO_WINDOW;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SkinInfo {
@@ -154,9 +154,26 @@ fn skins_list_sync() -> Result<Vec<SkinInfo>, String> {
     };
 
     let all_default_keys: Vec<String> = [
-        "idle", "blink", "talk", "talk_calm", "smug", "angry", "sleepy", "think",
-        "drag", "sit", "listen", "music",
-        "walk1", "walk2", "walk3", "walk4", "walk5", "walk6", "walk7", "walk8",
+        "idle",
+        "blink",
+        "talk",
+        "talk_calm",
+        "smug",
+        "angry",
+        "sleepy",
+        "think",
+        "drag",
+        "sit",
+        "listen",
+        "music",
+        "walk1",
+        "walk2",
+        "walk3",
+        "walk4",
+        "walk5",
+        "walk6",
+        "walk7",
+        "walk8",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -194,12 +211,16 @@ fn skins_list_sync() -> Result<Vec<SkinInfo>, String> {
                     let Some(fname) = e.file_name().to_str().map(|s| s.to_string()) else {
                         continue;
                     };
-                    if let (Some(key), Some((mime, prio))) =
-                        (map_filename_to_key(&fname), sprite_mime_and_priority(&fname))
-                    {
+                    if let (Some(key), Some((mime, prio))) = (
+                        map_filename_to_key(&fname),
+                        sprite_mime_and_priority(&fname),
+                    ) {
                         keys.push(key.to_string());
                         if key == "idle" {
-                            let replace = preview_path.as_ref().map(|(_, _, p0)| prio > *p0).unwrap_or(true);
+                            let replace = preview_path
+                                .as_ref()
+                                .map(|(_, _, p0)| prio > *p0)
+                                .unwrap_or(true);
                             if replace {
                                 preview_path = Some((ep, mime, prio));
                             }
@@ -229,7 +250,9 @@ fn skins_list_sync() -> Result<Vec<SkinInfo>, String> {
 }
 
 #[tauri::command]
-pub async fn skins_get_overrides(skin_id: Option<String>) -> Result<HashMap<String, String>, String> {
+pub async fn skins_get_overrides(
+    skin_id: Option<String>,
+) -> Result<HashMap<String, String>, String> {
     tauri::async_runtime::spawn_blocking(move || skins_get_overrides_sync(skin_id))
         .await
         .map_err(|e| format!("Erro interno carregando skin: {e}"))?
@@ -266,9 +289,10 @@ fn skins_get_overrides_sync(skin_id: Option<String>) -> Result<HashMap<String, S
             let Some(fname) = entry.file_name().to_str().map(|s| s.to_string()) else {
                 continue;
             };
-            let (Some(key), Some((mime, prio))) =
-                (map_filename_to_key(&fname), sprite_mime_and_priority(&fname))
-            else {
+            let (Some(key), Some((mime, prio))) = (
+                map_filename_to_key(&fname),
+                sprite_mime_and_priority(&fname),
+            ) else {
                 continue;
             };
             if priorities.get(key).copied().unwrap_or(0) > prio {
@@ -363,11 +387,14 @@ pub async fn skins_import_folder(skin_id: String, add_outline: bool) -> Result<S
         return Err("Skin inválida para importação.".into());
     }
 
-    let root = find_project_root().ok_or_else(|| "Pasta raiz do projeto não encontrada.".to_string())?;
+    let root =
+        find_project_root().ok_or_else(|| "Pasta raiz do projeto não encontrada.".to_string())?;
     let py_exe = root.join(".venv").join("Scripts").join("python.exe");
     let script = root.join("processar_skin.py");
     if !py_exe.is_file() {
-        return Err("Ambiente .venv não encontrado. Crie o .venv e instale rembg + onnxruntime.".into());
+        return Err(
+            "Ambiente .venv não encontrado. Crie o .venv e instale rembg + onnxruntime.".into(),
+        );
     }
     if !script.is_file() {
         return Err("Script processar_skin.py não encontrado na raiz do projeto.".into());
@@ -377,10 +404,11 @@ pub async fn skins_import_folder(skin_id: String, add_outline: bool) -> Result<S
     fs::create_dir_all(&skin_dir).map_err(|e| format!("Erro criando pasta da skin: {e}"))?;
 
     // Abre seletor nativo de pasta do Windows
-    let selected_dir = tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
-        #[cfg(windows)]
-        {
-            let ps = r#"
+    let selected_dir =
+        tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+            #[cfg(windows)]
+            {
+                let ps = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
 $dlg.Description = 'Selecione a pasta com os sprites crus (.webp, .png, .jpg) e/ou .mp4 do walk'
@@ -390,24 +418,26 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
     Write-Output $dlg.SelectedPath
 }
 "#;
-            let mut cmd = Command::new("powershell");
-            cmd.args(["-NoProfile", "-STA", "-Command", ps]);
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            let out = cmd.output().map_err(|e| format!("Erro abrindo seletor de pasta: {e}"))?;
-            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if path.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(path))
+                let mut cmd = Command::new("powershell");
+                cmd.args(["-NoProfile", "-STA", "-Command", ps]);
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                let out = cmd
+                    .output()
+                    .map_err(|e| format!("Erro abrindo seletor de pasta: {e}"))?;
+                let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if path.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(path))
+                }
             }
-        }
-        #[cfg(not(windows))]
-        {
-            Err("Importador disponível apenas no Windows.".into())
-        }
-    })
-    .await
-    .map_err(|e| format!("Erro no seletor: {e}"))??;
+            #[cfg(not(windows))]
+            {
+                Err("Importador disponível apenas no Windows.".into())
+            }
+        })
+        .await
+        .map_err(|e| format!("Erro no seletor: {e}"))??;
 
     let Some(input_dir) = selected_dir else {
         return Ok("Importação cancelada.".into());
@@ -432,7 +462,10 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
             .map_err(|e| format!("Erro executando processar_skin.py: {e}"))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("Falha no processamento: {}", err.chars().take(240).collect::<String>()));
+            return Err(format!(
+                "Falha no processamento: {}",
+                err.chars().take(240).collect::<String>()
+            ));
         }
         let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
         Ok(if msg.is_empty() {
@@ -526,35 +559,16 @@ fn extract_zip_into_skin(zip_path: &Path, target_slug: &str) -> Result<(String, 
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("Erro criando pasta temporária: {e}"))?;
 
-    #[cfg(windows)]
-    {
-        let zip_esc = zip_path.to_string_lossy().replace('\'', "''");
-        let dst_esc = tmp_dir.to_string_lossy().replace('\'', "''");
-        let ps = format!(
-            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-            zip_esc, dst_esc
-        );
-        let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-Command", &ps]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let out = cmd
-            .output()
-            .map_err(|e| format!("Erro extraindo .zip: {e}"))?;
-        if !out.status.success() {
-            let _ = fs::remove_dir_all(&tmp_dir);
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("Falha ao extrair .zip: {}", err.trim()));
-        }
-    }
-    #[cfg(not(windows))]
-    {
+    if let Err(e) = crate::archive::extract_zip(zip_path, &tmp_dir) {
         let _ = fs::remove_dir_all(&tmp_dir);
-        return Err("Extração de .zip disponível apenas no Windows.".into());
+        return Err(format!("Falha ao extrair .zip: {e}"));
     }
 
     let Some(src_dir) = find_sprite_dir_in_extracted(&tmp_dir) else {
         let _ = fs::remove_dir_all(&tmp_dir);
-        return Err("Nenhum sprite válido (aster_idle.png, etc.) encontrado dentro do .zip.".into());
+        return Err(
+            "Nenhum sprite válido (aster_idle.png, etc.) encontrado dentro do .zip.".into(),
+        );
     };
 
     let dest_dir = skins_dir_path()?.join(&slug);
@@ -590,10 +604,11 @@ fn extract_zip_into_skin(zip_path: &Path, target_slug: &str) -> Result<(String, 
 
 #[tauri::command]
 pub async fn skins_import_zip() -> Result<String, String> {
-    let selected_zip = tauri::async_runtime::spawn_blocking(move || -> Result<Option<PathBuf>, String> {
-        #[cfg(windows)]
-        {
-            let ps = r#"
+    let selected_zip =
+        tauri::async_runtime::spawn_blocking(move || -> Result<Option<PathBuf>, String> {
+            #[cfg(windows)]
+            {
+                let ps = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
 $dlg.Title = 'Selecione o arquivo .zip da skin'
@@ -604,26 +619,26 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {
     Write-Output $dlg.FileName
 }
 "#;
-            let mut cmd = Command::new("powershell");
-            cmd.args(["-NoProfile", "-STA", "-Command", ps]);
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            let out = cmd
-                .output()
-                .map_err(|e| format!("Erro abrindo seletor de arquivo: {e}"))?;
-            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if path.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(PathBuf::from(path)))
+                let mut cmd = Command::new("powershell");
+                cmd.args(["-NoProfile", "-STA", "-Command", ps]);
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                let out = cmd
+                    .output()
+                    .map_err(|e| format!("Erro abrindo seletor de arquivo: {e}"))?;
+                let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if path.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(PathBuf::from(path)))
+                }
             }
-        }
-        #[cfg(not(windows))]
-        {
-            Err("Importador .zip disponível apenas no Windows.".into())
-        }
-    })
-    .await
-    .map_err(|e| format!("Erro no seletor: {e}"))??;
+            #[cfg(not(windows))]
+            {
+                Err("Importador .zip disponível apenas no Windows.".into())
+            }
+        })
+        .await
+        .map_err(|e| format!("Erro no seletor: {e}"))??;
 
     let Some(zip_path) = selected_zip else {
         return Ok("Importação cancelada.".into());
@@ -668,39 +683,24 @@ pub async fn skins_export_zip(skin_id: String) -> Result<String, String> {
         let desktop = std::env::var("USERPROFILE")
             .map(|p| PathBuf::from(p).join("Desktop"))
             .unwrap_or_else(|_| std::env::temp_dir());
-        let out_dir = if desktop.is_dir() { desktop } else { std::env::temp_dir() };
+        let out_dir = if desktop.is_dir() {
+            desktop
+        } else {
+            std::env::temp_dir()
+        };
         let zip_path = out_dir.join(format!("{clean}.zip"));
+
+        crate::archive::zip_dir(&skin_dir, &zip_path)
+            .map_err(|e| format!("Falha ao gerar .zip: {e}"))?;
 
         #[cfg(windows)]
         {
-            let src_esc = skin_dir.to_string_lossy().replace('\'', "''");
-            let dst_esc = zip_path.to_string_lossy().replace('\'', "''");
-            let ps = format!(
-                "Compress-Archive -Path '{}\\*' -DestinationPath '{}' -Force",
-                src_esc, dst_esc
-            );
-            let mut cmd = Command::new("powershell");
-            cmd.args(["-NoProfile", "-Command", &ps]);
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            let out = cmd
-                .output()
-                .map_err(|e| format!("Erro criando .zip: {e}"))?;
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr);
-                return Err(format!("Falha ao gerar .zip: {}", err.trim()));
-            }
-
             let mut exp = Command::new("explorer");
             exp.arg(format!("/select,{}", zip_path.display()));
             exp.creation_flags(CREATE_NO_WINDOW);
             let _ = exp.spawn();
-
-            Ok(format!("Exportado para {}", zip_path.display()))
         }
-        #[cfg(not(windows))]
-        {
-            Err("Exportação .zip disponível apenas no Windows.".into())
-        }
+        Ok(format!("Exportado para {}", zip_path.display()))
     })
     .await
     .map_err(|e| format!("Erro na exportação: {e}"))?
@@ -821,7 +821,10 @@ pub async fn skins_gallery_list() -> Result<Vec<GallerySkin>, String> {
 }
 
 #[tauri::command]
-pub async fn skins_gallery_install(skin_id: String, download_url: String) -> Result<String, String> {
+pub async fn skins_gallery_install(
+    skin_id: String,
+    download_url: String,
+) -> Result<String, String> {
     let slug = sanitize_skin_slug(&skin_id);
     if slug.is_empty() || slug == "padrao" {
         return Err("ID de skin inválido.".into());
