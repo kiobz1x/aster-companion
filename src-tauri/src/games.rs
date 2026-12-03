@@ -174,7 +174,7 @@ fn weather_http() -> &'static reqwest::Client {
         reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(6))
             .timeout(Duration::from_secs(12))
-            .user_agent("Aster-Companion/1.4")
+            .user_agent("Aster-Companion/1.5")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
