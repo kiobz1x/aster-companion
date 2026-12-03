@@ -9,7 +9,7 @@ use std::process::Command;
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+use crate::util::CREATE_NO_WINDOW;
 
 const ALLOWED_EXTS: &[&str] = &["txt", "md", "markdown", "json", "csv", "log"];
 

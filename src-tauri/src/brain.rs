@@ -1,4 +1,5 @@
-use crate::config::AppConfig;
+use crate::config::{AiProvider, AppConfig, TtsProvider};
+use crate::util::LineBuffer;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::process::Command;
@@ -7,10 +8,9 @@ use std::time::Duration;
 use tauri::{Emitter, Manager};
 
 #[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
+use crate::util::CREATE_NO_WINDOW;
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+use std::os::windows::process::CommandExt;
 
 fn local_http() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -218,7 +218,7 @@ async fn chat_cloud_stream(
 
     let main_win = app.get_webview_window("main");
     let mut full = String::new();
-    let mut line_buf = String::new();
+    let mut line_buf = LineBuffer::new();
     let mut emit_buf = String::new();
     let mut last_emit = std::time::Instant::now();
 
@@ -227,10 +227,7 @@ async fn chat_cloud_stream(
         .await
         .map_err(|e| format!("Erro lendo stream Cloud: {e}"))?
     {
-        line_buf.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(nl) = line_buf.find('\n') {
-            let raw_line = line_buf[..nl].trim().to_string();
-            line_buf.drain(..=nl);
+        for raw_line in line_buf.push(&chunk) {
             let Some(data) = raw_line.strip_prefix("data:") else {
                 continue;
             };
@@ -274,10 +271,7 @@ pub async fn chat_ollama(
     let cfg = AppConfig::load();
     let temp = temperature.unwrap_or(0.7);
     let mut cloud_err: Option<String> = None;
-    if cfg.ai_provider.eq_ignore_ascii_case("cloud")
-        && !cfg.cloud_api_key.is_empty()
-        && !cfg.cloud_url.is_empty()
-    {
+    if cfg.is_cloud() && !cfg.cloud_api_key.is_empty() && !cfg.cloud_url.is_empty() {
         match chat_cloud_once(&cfg, &messages, temp).await {
             Ok(reply) if !reply.is_empty() => return Ok(reply),
             Ok(_) => cloud_err = Some("API na Nuvem retornou resposta vazia.".into()),
@@ -342,10 +336,7 @@ pub async fn chat_ollama_stream(
 
     // Modo Nuvem com fallback automático para Ollama local se ele já estiver rodando
     let mut cloud_err: Option<String> = None;
-    if cfg.ai_provider.eq_ignore_ascii_case("cloud")
-        && !cfg.cloud_api_key.is_empty()
-        && !cfg.cloud_url.is_empty()
-    {
+    if cfg.is_cloud() && !cfg.cloud_api_key.is_empty() && !cfg.cloud_url.is_empty() {
         match chat_cloud_stream(&app, &cfg, &messages, temp).await {
             Ok(reply) if !reply.is_empty() => return Ok(reply),
             Ok(_) => cloud_err = Some("API na Nuvem retornou resposta vazia.".into()),
@@ -412,19 +403,14 @@ pub async fn chat_ollama_stream(
 
     let main_win = app.get_webview_window("main");
     let mut full = String::new();
-    let mut line_buf = String::new();
+    let mut line_buf = LineBuffer::new();
 
     while let Some(chunk) = res
         .chunk()
         .await
         .map_err(|e| format!("Erro lendo stream do Ollama: {e}"))?
     {
-        let text = String::from_utf8_lossy(&chunk);
-        line_buf.push_str(&text);
-
-        while let Some(nl) = line_buf.find('\n') {
-            let line = line_buf[..nl].trim().to_string();
-            line_buf.drain(..=nl);
+        for line in line_buf.push(&chunk) {
             if line.is_empty() {
                 continue;
             }
@@ -442,9 +428,8 @@ pub async fn chat_ollama_stream(
     }
 
     // Resto eventual sem \n no final
-    let tail = line_buf.trim();
-    if !tail.is_empty() {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(tail) {
+    if let Some(tail) = line_buf.finish() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&tail) {
             if let Some(piece) = v["message"]["content"].as_str() {
                 if !piece.is_empty() {
                     full.push_str(piece);
@@ -531,10 +516,7 @@ pub async fn ask_ollama_vision(prompt: String, system_prompt: String) -> Result<
             .map_err(|e| format!("Erro na thread de screenshot: {e}"))??;
 
         // Se estiver no modo Nuvem, tenta enviar o print direto pro modelo multimodal da nuvem
-        if cfg.ai_provider.eq_ignore_ascii_case("cloud")
-            && !cfg.cloud_api_key.is_empty()
-            && !cfg.cloud_url.is_empty()
-        {
+        if cfg.is_cloud() && !cfg.cloud_api_key.is_empty() && !cfg.cloud_url.is_empty() {
             let mut cloud_payload = json!({
                 "model": cfg.cloud_model,
                 "stream": false,
@@ -749,7 +731,7 @@ pub struct ServiceHealth {
     pub hermes_ok: bool,
     pub fish_configured: bool,
     pub cloud_configured: bool,
-    pub ai_provider: String,
+    pub ai_provider: AiProvider,
 }
 
 #[tauri::command]
@@ -802,7 +784,7 @@ pub async fn test_ai_connection() -> Result<String, String> {
         content: "Responda apenas: OK".to_string(),
     }];
 
-    if cfg.ai_provider.eq_ignore_ascii_case("cloud") {
+    if cfg.is_cloud() {
         if cfg.cloud_api_key.is_empty() || cfg.cloud_url.is_empty() {
             return Err("Informe a URL e a API Key da nuvem primeiro.".into());
         }
@@ -945,8 +927,8 @@ pub async fn check_services_health() -> ServiceHealth {
     let ollama_ok = o_task.await.unwrap_or(false);
     let hermes_ok = h_task.await.unwrap_or(false);
 
-    let tts_ready = cfg.tts_enabled == "1"
-        && (!cfg.tts_provider.eq_ignore_ascii_case("fish") || !cfg.fish_api_key.is_empty());
+    let tts_ready =
+        cfg.tts_enabled && (cfg.tts_provider != TtsProvider::Fish || !cfg.fish_api_key.is_empty());
 
     ServiceHealth {
         ollama_ok,
@@ -954,5 +936,34 @@ pub async fn check_services_health() -> ServiceHealth {
         fish_configured: tts_ready,
         cloud_configured: !cfg.cloud_api_key.is_empty() && !cfg.cloud_url.is_empty(),
         ai_provider: cfg.ai_provider,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_blocos_think() {
+        assert_eq!(strip_think_tags("<think>pensando...</think> Oi!"), "Oi!");
+        assert_eq!(
+            strip_think_tags("a <think>x</think> b <think>y</think> c"),
+            "a  b  c"
+        );
+        assert_eq!(strip_think_tags("resposta <think>sem fechar"), "resposta");
+        assert_eq!(strip_think_tags("  sem tags  "), "sem tags");
+        assert_eq!(strip_think_tags("ação <think>ç</think>ok"), "ação ok");
+    }
+
+    #[test]
+    fn detecta_modelos_gemini_com_raciocinio() {
+        let cfg = |m: &str| AppConfig {
+            cloud_model: m.to_string(),
+            ..AppConfig::default()
+        };
+        assert!(is_gemini_thinking_model(&cfg("gemini-2.5-flash")));
+        assert!(is_gemini_thinking_model(&cfg("Gemini-3.5-Flash")));
+        assert!(!is_gemini_thinking_model(&cfg("gemini-3.5-flash-lite")));
+        assert!(!is_gemini_thinking_model(&cfg("llama-3.3-70b")));
     }
 }
