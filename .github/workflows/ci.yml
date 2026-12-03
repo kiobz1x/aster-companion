@@ -24,7 +24,7 @@ jobs:
           workspaces: src-tauri
 
       - name: Testes do frontend
-        run: node --test tests/
+        run: npm run test:js
 
       - name: Sintaxe dos scripts do frontend
         shell: bash
